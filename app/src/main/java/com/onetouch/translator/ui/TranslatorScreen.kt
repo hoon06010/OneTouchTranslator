@@ -197,7 +197,7 @@ fun OneTouchTranslatorScreen(
                         ResultContent(
                             state = state,
                             isSpeaking = isSpeaking,
-                            onReplayTts = viewModel::replayTts,
+                            onToggleTts = viewModel::toggleTtsPlayback,
                             onStartNewRecording = { viewModel.startNewRecording(forceRestart = true) }
                         )
                     }
@@ -255,6 +255,7 @@ fun OneTouchTranslatorScreen(
         ActiveSheet.PHRASEBOOK -> {
             PhrasebookBottomSheet(
                 onSelectPhrase = viewModel::selectPhrase,
+                onSpeakPhrase = viewModel::speakPhrase,
                 onDismiss = { activeSheet = ActiveSheet.NONE }
             )
         }
@@ -282,6 +283,7 @@ fun OneTouchTranslatorScreen(
                 onSelectSolarModel = viewModel::setSolarModel,
                 onSelectMode = viewModel::setTranslationMode,
                 onToggleAutoRecord = viewModel::setAutoRecordOnLaunch,
+                onToggleAutoPlayTts = viewModel::setAutoPlayTts,
                 onSelectTtsRate = viewModel::setTtsSpeechRate,
                 onDownloadModels = viewModel::downloadOfflineModels,
                 onDeleteModels = viewModel::deleteOfflineModels,
@@ -795,7 +797,7 @@ private fun TranslatingContent(
 private fun ResultContent(
     state: TranslatorUiState.Result,
     isSpeaking: Boolean,
-    onReplayTts: () -> Unit,
+    onToggleTts: () -> Unit,
     onStartNewRecording: () -> Unit
 ) {
     val backgroundInteraction = remember { MutableInteractionSource() }
@@ -919,7 +921,7 @@ private fun ResultContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
-                    onClick = onReplayTts,
+                    onClick = onToggleTts,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (isSpeaking) AccentGreen else AccentBlue,
                         contentColor = BgDark
@@ -930,12 +932,12 @@ private fun ResultContent(
                 ) {
                     Icon(
                         imageVector = VolumeUpVector,
-                        contentDescription = "다시 듣기",
+                        contentDescription = if (isSpeaking) "음성 중지" else "음성 듣기",
                         modifier = Modifier.size(19.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isSpeaking) "재생 중" else "다시 듣기",
+                        text = if (isSpeaking) "음성 중지" else "음성 듣기",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1

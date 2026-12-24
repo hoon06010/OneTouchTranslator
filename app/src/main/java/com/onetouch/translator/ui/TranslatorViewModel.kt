@@ -324,6 +324,10 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         )
     }
 
+    fun speakPhrase(phrase: TravelPhrase) {
+        ttsManager.speak(phrase.vietnamese, TranslationDirection.KO_TO_VI.targetCode)
+    }
+
     fun showHistoryEntry(entry: TranslationHistoryEntry) {
         stopAllActiveWork()
         _uiState.value = TranslatorUiState.Result(
@@ -334,7 +338,9 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
             solarModelLabel = null,
             isAutoFallback = false
         )
-        ttsManager.speak(entry.targetText, entry.direction.targetCode)
+        if (settings.value.autoPlayTts) {
+            ttsManager.speak(entry.targetText, entry.direction.targetCode)
+        }
     }
 
     fun speakHistoryEntry(entry: TranslationHistoryEntry) {
@@ -349,7 +355,11 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         historyStore.clearAll()
     }
 
-    fun replayTts() {
+    fun toggleTtsPlayback() {
+        if (ttsManager.isSpeaking.value) {
+            ttsManager.stop()
+            return
+        }
         val currentState = _uiState.value
         if (currentState is TranslatorUiState.Result) {
             ttsManager.speak(currentState.targetText, currentState.direction.targetCode)
@@ -382,6 +392,13 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
     fun setAutoRecordOnLaunch(enabled: Boolean) {
         settingsRepository.setAutoRecordOnLaunch(enabled)
+    }
+
+    fun setAutoPlayTts(enabled: Boolean) {
+        settingsRepository.setAutoPlayTts(enabled)
+        if (!enabled) {
+            ttsManager.stop()
+        }
     }
 
     fun setTtsSpeechRate(rate: TtsSpeechRate) {
@@ -627,7 +644,9 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
             direction = direction,
             engine = engine
         )
-        ttsManager.speak(targetText, direction.targetCode)
+        if (settings.value.autoPlayTts) {
+            ttsManager.speak(targetText, direction.targetCode)
+        }
     }
 
     private fun mapOnDeviceError(

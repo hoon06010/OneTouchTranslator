@@ -218,7 +218,7 @@ internal fun TextInputBottomSheet(
                         .height(52.dp)
                 ) {
                     Text(
-                        text = "즉시 번역하고 읽어주기",
+                        text = "즉시 번역하기",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -232,6 +232,7 @@ internal fun TextInputBottomSheet(
 @Composable
 internal fun PhrasebookBottomSheet(
     onSelectPhrase: (TravelPhrase) -> Unit,
+    onSpeakPhrase: (TravelPhrase) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -254,7 +255,7 @@ internal fun PhrasebookBottomSheet(
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "인터넷·모델·API 키 없이 탭하면 큰 베트남어 카드 + TTS 재생",
+                text = "인터넷·모델·API 키 없이 탭하면 큰 베트남어 카드 표시 (원할 때 음성 듣기)",
                 color = TextMuted,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 20.dp)
@@ -299,7 +300,7 @@ internal fun PhrasebookBottomSheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(phrases, key = { it.id }) { phrase ->
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
@@ -309,27 +310,38 @@ internal fun PhrasebookBottomSheet(
                                 onDismiss()
                                 onSelectPhrase(phrase)
                             }
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = phrase.korean,
-                            color = TextSecondary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = phrase.vietnamese,
-                            color = TextPrimary,
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "[발음] ${phrase.pronunciation}",
-                            color = AccentGreen,
-                            fontSize = 12.sp
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = phrase.korean,
+                                color = TextSecondary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = phrase.vietnamese,
+                                color = TextPrimary,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "[발음] ${phrase.pronunciation}",
+                                color = AccentGreen,
+                                fontSize = 12.sp
+                            )
+                        }
+                        IconButton(onClick = { onSpeakPhrase(phrase) }) {
+                            Icon(
+                                imageVector = VolumeUpVector,
+                                contentDescription = "음성 듣기",
+                                tint = AccentBlue,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -542,6 +554,7 @@ internal fun SettingsBottomSheet(
     onSelectSolarModel: (SolarModel) -> Unit,
     onSelectMode: (TranslationMode) -> Unit,
     onToggleAutoRecord: (Boolean) -> Unit,
+    onToggleAutoPlayTts: (Boolean) -> Unit,
     onSelectTtsRate: (TtsSpeechRate) -> Unit,
     onDownloadModels: (requireWifi: Boolean) -> Unit,
     onDeleteModels: () -> Unit,
@@ -907,6 +920,36 @@ internal fun SettingsBottomSheet(
                     Switch(
                         checked = settings.autoRecordOnLaunch,
                         onCheckedChange = onToggleAutoRecord,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = BgDark,
+                            checkedTrackColor = AccentGreen
+                        )
+                    )
+                }
+
+                HorizontalDivider(color = SurfaceHighlight)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "번역 후 자동 음성 출력",
+                            color = TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "꺼두면 결과 화면에서 '음성 듣기'를 누를 때만 재생합니다",
+                            color = TextMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Switch(
+                        checked = settings.autoPlayTts,
+                        onCheckedChange = onToggleAutoPlayTts,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = BgDark,
                             checkedTrackColor = AccentGreen

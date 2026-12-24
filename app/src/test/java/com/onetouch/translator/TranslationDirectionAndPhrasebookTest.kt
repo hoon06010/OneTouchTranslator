@@ -46,6 +46,7 @@ class TranslationDirectionAndPhrasebookTest {
         assertEquals(SolarModel.SOLAR_PRO_4, repo.settings.value.solarModel)
         assertEquals(TranslationDirection.KO_TO_VI, repo.settings.value.direction)
         assertTrue(repo.settings.value.autoRecordOnLaunch)
+        assertFalse(repo.settings.value.autoPlayTts)
         assertEquals(TtsSpeechRate.NORMAL, repo.settings.value.ttsSpeechRate)
 
         val toggled = repo.toggleDirection()
@@ -53,6 +54,7 @@ class TranslationDirectionAndPhrasebookTest {
         repo.setTranslationMode(TranslationMode.OFFLINE_ON_DEVICE)
         repo.setSolarModel(SolarModel.SOLAR_MINI_4_5)
         repo.setAutoRecordOnLaunch(false)
+        repo.setAutoPlayTts(true)
         repo.setTtsSpeechRate(TtsSpeechRate.SLOW)
         repo.setCustomApiKey("  up_secret_key  ")
 
@@ -61,9 +63,13 @@ class TranslationDirectionAndPhrasebookTest {
         assertEquals(TranslationMode.OFFLINE_ON_DEVICE, reloaded.settings.value.translationMode)
         assertEquals(SolarModel.SOLAR_MINI_4_5, reloaded.settings.value.solarModel)
         assertFalse(reloaded.settings.value.autoRecordOnLaunch)
+        assertTrue(reloaded.settings.value.autoPlayTts)
         assertEquals(TtsSpeechRate.SLOW, reloaded.settings.value.ttsSpeechRate)
         assertEquals("up_secret_key", reloaded.settings.value.customApiKey)
         assertEquals("up_secret_key", reloaded.resolveEffectiveApiKey("up_fallback_key"))
+
+        reloaded.setAutoPlayTts(false)
+        assertFalse(SettingsRepository(storage).settings.value.autoPlayTts)
 
         reloaded.clearCustomApiKey()
         assertEquals("up_fallback_key", reloaded.resolveEffectiveApiKey("up_fallback_key"))

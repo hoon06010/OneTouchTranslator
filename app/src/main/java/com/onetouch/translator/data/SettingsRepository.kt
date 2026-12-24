@@ -16,11 +16,12 @@ data class AppSettings(
     val translationMode: TranslationMode = TranslationMode.AUTO,
     val direction: TranslationDirection = TranslationDirection.KO_TO_VI,
     val autoRecordOnLaunch: Boolean = true,
+    val autoPlayTts: Boolean = false,
     val ttsSpeechRate: TtsSpeechRate = TtsSpeechRate.NORMAL
 )
 
 /**
- * Persists user settings (Upstage API key, Solar model, hybrid mode, direction, auto-record, TTS rate).
+ * Persists user settings (Upstage API key, Solar model, hybrid mode, direction, auto-record, auto-play TTS, TTS rate).
  */
 class SettingsRepository(
     private val storage: KeyValueStorage
@@ -34,6 +35,7 @@ class SettingsRepository(
         val modeName = storage.getString(KEY_TRANSLATION_MODE, TranslationMode.AUTO.name)
         val directionName = storage.getString(KEY_DIRECTION, TranslationDirection.KO_TO_VI.name)
         val autoRecord = storage.getBoolean(KEY_AUTO_RECORD_ON_LAUNCH, true)
+        val autoPlayTts = storage.getBoolean(KEY_AUTO_PLAY_TTS, false)
         val rateName = storage.getString(KEY_TTS_SPEECH_RATE, TtsSpeechRate.NORMAL.name)
 
         return AppSettings(
@@ -44,6 +46,7 @@ class SettingsRepository(
             direction = TranslationDirection.entries.firstOrNull { it.name == directionName }
                 ?: TranslationDirection.KO_TO_VI,
             autoRecordOnLaunch = autoRecord,
+            autoPlayTts = autoPlayTts,
             ttsSpeechRate = TtsSpeechRate.fromNameOrDefault(rateName)
         )
     }
@@ -89,6 +92,11 @@ class SettingsRepository(
         _settings.value = _settings.value.copy(autoRecordOnLaunch = enabled)
     }
 
+    fun setAutoPlayTts(enabled: Boolean) {
+        storage.putBoolean(KEY_AUTO_PLAY_TTS, enabled)
+        _settings.value = _settings.value.copy(autoPlayTts = enabled)
+    }
+
     fun setTtsSpeechRate(rate: TtsSpeechRate) {
         storage.putString(KEY_TTS_SPEECH_RATE, rate.name)
         _settings.value = _settings.value.copy(ttsSpeechRate = rate)
@@ -105,6 +113,7 @@ class SettingsRepository(
         private const val KEY_TRANSLATION_MODE = "translation_mode"
         private const val KEY_DIRECTION = "translation_direction"
         private const val KEY_AUTO_RECORD_ON_LAUNCH = "auto_record_on_launch"
+        private const val KEY_AUTO_PLAY_TTS = "auto_play_tts"
         private const val KEY_TTS_SPEECH_RATE = "tts_speech_rate"
     }
 }
