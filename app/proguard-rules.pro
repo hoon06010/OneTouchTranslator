@@ -29,3 +29,13 @@
 -keepclasseswithmembers class com.onetouch.translator.data.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep,includedescriptorclasses class com.onetouch.translator.vision.**$$serializer { *; }
+-keepclassmembers class com.onetouch.translator.vision.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.onetouch.translator.vision.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# LiteRT-LM's native code looks up these classes and methods by name.
+-keep class com.google.ai.edge.litertlm.** { *; }

@@ -35,6 +35,7 @@ jobs:
       - name: Run JVM unit tests and build debug APK
         env:
           UPSTAGE_API_KEY: ${{ secrets.UPSTAGE_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
 
       - name: Upload Debug APK artifact

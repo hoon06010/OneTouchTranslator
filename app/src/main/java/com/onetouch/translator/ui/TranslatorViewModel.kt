@@ -152,6 +152,10 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
     fun effectiveApiKey(): String = settingsRepository.resolveEffectiveApiKey()
 
+    fun hasEffectiveGeminiApiKey(): Boolean = settingsRepository.resolveEffectiveGeminiApiKey().isNotBlank()
+
+    fun effectiveGeminiApiKey(): String = settingsRepository.resolveEffectiveGeminiApiKey()
+
     fun refreshExternalStatuses() {
         networkMonitor.refresh()
         ttsManager.refreshVoiceStatus()
@@ -380,6 +384,25 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
     fun clearApiKey() {
         settingsRepository.clearCustomApiKey()
+    }
+
+    fun saveGeminiApiKey(apiKey: String) {
+        settingsRepository.setGeminiApiKey(apiKey)
+    }
+
+    fun clearGeminiApiKey() {
+        settingsRepository.clearGeminiApiKey()
+    }
+
+    fun setKrwPer1000Vnd(rate: Double) {
+        settingsRepository.setKrwPer1000Vnd(rate)
+    }
+
+    fun speakVietnameseText(text: String) {
+        val cleaned = text.trim()
+        if (cleaned.isNotEmpty()) {
+            ttsManager.speak(cleaned, TranslationDirection.KO_TO_VI.targetCode)
+        }
     }
 
     fun setSolarModel(model: SolarModel) {

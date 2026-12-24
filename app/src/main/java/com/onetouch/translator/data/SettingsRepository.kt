@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class AppSettings(
     val customApiKey: String = "",
+    val geminiApiKey: String = "",
+    val krwPer1000Vnd: Double = SettingsRepository.DEFAULT_KRW_PER_1000_VND,
     val solarModel: SolarModel = SolarModel.SOLAR_PRO_4,
     val translationMode: TranslationMode = TranslationMode.AUTO,
     val direction: TranslationDirection = TranslationDirection.KO_TO_VI,
@@ -21,7 +23,8 @@ data class AppSettings(
 )
 
 /**
- * Persists user settings (Upstage API key, Solar model, hybrid mode, direction, auto-record, auto-play TTS, TTS rate).
+ * Persists user settings (Upstage API key, Gemini API key, VND exchange rate, Solar model,
+ * hybrid mode, direction, auto-record, auto-play TTS, TTS rate).
  */
 class SettingsRepository(
     private val storage: KeyValueStorage
@@ -31,6 +34,11 @@ class SettingsRepository(
 
     private fun loadInitial(): AppSettings {
         val customApiKey = storage.getString(KEY_CUSTOM_API_KEY, "").orEmpty().trim()
+        val geminiApiKey = storage.getString(KEY_GEMINI_API_KEY, "").orEmpty().trim()
+        val exchangeRateRaw = storage.getString(KEY_KRW_PER_1000_VND, DEFAULT_KRW_PER_1000_VND.toString())
+        val exchangeRate = exchangeRateRaw?.toDoubleOrNull()
+            ?.takeIf { it in MIN_EXCHANGE_RATE..MAX_EXCHANGE_RATE }
+            ?: DEFAULT_KRW_PER_1000_VND
         val solarModelName = storage.getString(KEY_SOLAR_MODEL, SolarModel.SOLAR_PRO_4.name)
         val modeName = storage.getString(KEY_TRANSLATION_MODE, TranslationMode.AUTO.name)
         val directionName = storage.getString(KEY_DIRECTION, TranslationDirection.KO_TO_VI.name)
@@ -40,6 +48,8 @@ class SettingsRepository(
 
         return AppSettings(
             customApiKey = customApiKey,
+            geminiApiKey = geminiApiKey,
+            krwPer1000Vnd = exchangeRate,
             solarModel = SolarModel.fromNameOrDefault(solarModelName),
             translationMode = TranslationMode.entries.firstOrNull { it.name == modeName }
                 ?: TranslationMode.AUTO,
@@ -64,6 +74,27 @@ class SettingsRepository(
     fun clearCustomApiKey() {
         storage.remove(KEY_CUSTOM_API_KEY)
         _settings.value = _settings.value.copy(customApiKey = "")
+    }
+
+    fun setGeminiApiKey(apiKey: String) {
+        val cleaned = apiKey.trim()
+        if (cleaned.isEmpty()) {
+            clearGeminiApiKey()
+            return
+        }
+        storage.putString(KEY_GEMINI_API_KEY, cleaned)
+        _settings.value = _settings.value.copy(geminiApiKey = cleaned)
+    }
+
+    fun clearGeminiApiKey() {
+        storage.remove(KEY_GEMINI_API_KEY)
+        _settings.value = _settings.value.copy(geminiApiKey = "")
+    }
+
+    fun setKrwPer1000Vnd(rate: Double) {
+        val clamped = rate.coerceIn(MIN_EXCHANGE_RATE, MAX_EXCHANGE_RATE)
+        storage.putString(KEY_KRW_PER_1000_VND, clamped.toString())
+        _settings.value = _settings.value.copy(krwPer1000Vnd = clamped)
     }
 
     fun setSolarModel(model: SolarModel) {
@@ -106,9 +137,18 @@ class SettingsRepository(
         return HybridModeRouter.resolveEffectiveApiKey(_settings.value.customApiKey, buildConfigApiKey)
     }
 
+    fun resolveEffectiveGeminiApiKey(buildConfigKey: String = BuildConfig.GEMINI_API_KEY): String {
+        return HybridModeRouter.resolveEffectiveApiKey(_settings.value.geminiApiKey, buildConfigKey)
+    }
+
     companion object {
         const val PREFS_NAME = "translator_settings"
+        const val DEFAULT_KRW_PER_1000_VND = 55.0
+        const val MIN_EXCHANGE_RATE = 10.0
+        const val MAX_EXCHANGE_RATE = 200.0
         private const val KEY_CUSTOM_API_KEY = "upstage_api_key"
+        private const val KEY_GEMINI_API_KEY = "gemini_api_key"
+        private const val KEY_KRW_PER_1000_VND = "krw_per_1000_vnd"
         private const val KEY_SOLAR_MODEL = "solar_model"
         private const val KEY_TRANSLATION_MODE = "translation_mode"
         private const val KEY_DIRECTION = "translation_direction"

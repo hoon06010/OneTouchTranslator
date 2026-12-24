@@ -70,9 +70,14 @@ import com.onetouch.translator.model.TravelPhrasebook
 import com.onetouch.translator.model.TtsReadiness
 import com.onetouch.translator.model.TtsSpeechRate
 import com.onetouch.translator.model.VoicePackStatus
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.text.input.KeyboardType
+import com.onetouch.translator.vision.GemmaModelLoadState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -548,9 +553,19 @@ internal fun SettingsBottomSheet(
     isOnline: Boolean,
     isWifi: Boolean,
     modelState: MlKitModelState,
+    gemmaState: GemmaModelLoadState,
     ttsReadiness: TtsReadiness,
     onSaveApiKey: (String) -> Unit,
     onClearApiKey: () -> Unit,
+    onSaveGeminiApiKey: (String) -> Unit,
+    onClearGeminiApiKey: () -> Unit,
+    onSetExchangeRate: (Double) -> Unit,
+    onDownloadGemmaModel: () -> Unit,
+    onCancelGemmaDownload: () -> Unit,
+    onImportGemmaModel: () -> Unit,
+    onPreloadGemmaModel: () -> Unit,
+    onUnloadGemmaModel: () -> Unit,
+    onDeleteGemmaModel: () -> Unit,
     onSelectSolarModel: (SolarModel) -> Unit,
     onSelectMode: (TranslationMode) -> Unit,
     onToggleAutoRecord: (Boolean) -> Unit,
@@ -565,10 +580,19 @@ internal fun SettingsBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var apiKeyDraft by remember(settings.customApiKey) { mutableStateOf("") }
     var showKeyText by remember { mutableStateOf(false) }
+    var geminiKeyDraft by remember(settings.geminiApiKey) { mutableStateOf("") }
+    var showGeminiKeyText by remember { mutableStateOf(false) }
+    var exchangeRateDraft by remember(settings.krwPer1000Vnd) {
+        mutableStateOf(settings.krwPer1000Vnd.roundToInt().toString())
+    }
 
     val hasBuildConfigKey = remember { BuildConfig.UPSTAGE_API_KEY.isNotBlank() }
     val effectiveKey = remember(settings.customApiKey) {
         HybridModeRouter.resolveEffectiveApiKey(settings.customApiKey, BuildConfig.UPSTAGE_API_KEY)
+    }
+    val hasBuildConfigGeminiKey = remember { BuildConfig.GEMINI_API_KEY.isNotBlank() }
+    val effectiveGeminiKey = remember(settings.geminiApiKey) {
+        HybridModeRouter.resolveEffectiveApiKey(settings.geminiApiKey, BuildConfig.GEMINI_API_KEY)
     }
 
     ModalBottomSheet(
@@ -585,10 +609,301 @@ internal fun SettingsBottomSheet(
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            SheetHeader(title = "하이브리드 통역 설정", onDismiss = onDismiss)
+            SheetHeader(title = "통역 · AI 모델 설정", onDismiss = onDismiss)
+
+            // 0-1. On-device VLM (Gemma 4 E4B · LiteRT-LM)
+            SettingsSectionCard(title = "온디바이스 VLM (Gemma 4 E4B · LiteRT-LM)") {
+                val (gemmaStatusText, gemmaStatusColor) = when (gemmaState) {
+                    GemmaModelLoadState.NotInstalled ->
+                        "미설치 (오프라인 상품 번역 · 메뉴 크롭 추출용, 약 3.7GB)" to AccentAmber
+                    is GemmaModelLoadState.Downloading -> {
+                        val dlMb = gemmaState.downloadedBytes / (1024 * 1024)
+                        val totalMb = (gemmaState.totalBytes / (1024 * 1024)).coerceAtLeast(1L)
+                        "다운로드 중 ${gemmaState.progressPercent}% ($dlMb / $totalMb MB)" to AccentBlue
+                    }
+                    GemmaModelLoadState.Importing ->
+                        "기기 모델 파일 복사 중..." to AccentBlue
+                    is GemmaModelLoadState.InstalledIdle ->
+                        "설치됨 (${gemmaState.sizeBytes / (1024 * 1024)} MB · 메모리 대기)" to AccentGreen
+                    is GemmaModelLoadState.Loading ->
+                        (if (gemmaState.tryingGpu) "GPU 백엔드 로드 중..." else "CPU 폴백 로드 중...") to AccentBlue
+                    is GemmaModelLoadState.Ready ->
+                        "준비 완료 (${gemmaState.backend.badgeLabel})" to AccentGreen
+                    is GemmaModelLoadState.Inferring ->
+                        "이미지 추론 중 (${gemmaState.backend.badgeLabel})..." to AccentBlue
+                    is GemmaModelLoadState.Error ->
+                        "오류: ${gemmaState.message}" to AccentRed
+                }
+
+                Text(
+                    text = gemmaStatusText,
+                    color = gemmaStatusColor,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                when (gemmaState) {
+                    is GemmaModelLoadState.Downloading -> {
+                        LinearProgressIndicator(
+                            progress = { gemmaState.progressFraction },
+                            color = AccentBlue,
+                            trackColor = BgDark,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                        )
+                        OutlinedButton(
+                            onClick = onCancelGemmaDownload,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(text = "다운로드 일시중지/취소", color = AccentAmber, fontSize = 13.sp)
+                        }
+                    }
+
+                    GemmaModelLoadState.Importing,
+                    is GemmaModelLoadState.Loading,
+                    is GemmaModelLoadState.Inferring -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = AccentBlue
+                            )
+                            Text(
+                                text = "잠시만 기다려 주세요 (앱 종료 시 중단될 수 있음)",
+                                color = TextMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+
+                    is GemmaModelLoadState.Ready -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onUnloadGemmaModel,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(text = "메모리 해제", color = TextSecondary, fontSize = 13.sp)
+                            }
+                            OutlinedButton(
+                                onClick = onDeleteGemmaModel,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(text = "모델 삭제", color = AccentRed, fontSize = 13.sp)
+                            }
+                        }
+                    }
+
+                    is GemmaModelLoadState.InstalledIdle -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onPreloadGemmaModel,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = AccentGreen,
+                                    contentColor = BgDark
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1.2f)
+                            ) {
+                                Text(text = "메모리에 미리 로드", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+                            OutlinedButton(
+                                onClick = onDeleteGemmaModel,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(0.8f)
+                            ) {
+                                Text(text = "삭제", color = AccentRed, fontSize = 13.sp)
+                            }
+                        }
+                    }
+
+                    else -> {
+                        Button(
+                            onClick = onDownloadGemmaModel,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AccentGreen,
+                                contentColor = BgDark
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(imageVector = DownloadVector, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isWifi) "Wi-Fi에서 Gemma 4 E4B 다운로드" else "Gemma 4 E4B 다운로드 (Wi-Fi 권장)",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onImportGemmaModel,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "기기 파일에서 불러오기 (.litertlm)",
+                                color = AccentBlue,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (gemmaState is GemmaModelLoadState.Error && gemmaState.hasModelFile) {
+                            OutlinedButton(
+                                onClick = onDeleteGemmaModel,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(text = "손상된 모델 파일 삭제", color = AccentRed, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = "GPU(OpenCL) Delegate 우선 실행 후 실패 시 CPU로 자동 폴백합니다. (모델은 APK에 포함되지 않고 기기에 별도 보관)",
+                    color = TextMuted,
+                    fontSize = 11.sp
+                )
+            }
+
+            // 0-2. Gemini 2.5 Flash API Key (Online Menu Parsing)
+            SettingsSectionCard(title = "Gemini 2.5 Flash API 키 (메뉴판 온라인 파싱)") {
+                val geminiSourceNote = when {
+                    settings.geminiApiKey.isNotBlank() ->
+                        "현재 적용됨 (인앱 저장): ${HybridModeRouter.maskApiKey(effectiveGeminiKey)}"
+                    hasBuildConfigGeminiKey ->
+                        "현재 적용됨 (빌드 기본값): ${HybridModeRouter.maskApiKey(effectiveGeminiKey)}"
+                    else -> "현재 미설정 (오프라인에서는 Gemma 4 크롭 모드 사용 가능)"
+                }
+                Text(
+                    text = geminiSourceNote,
+                    color = if (effectiveGeminiKey.isNotBlank()) AccentGreen else AccentAmber,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                OutlinedTextField(
+                    value = geminiKeyDraft,
+                    onValueChange = { geminiKeyDraft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text(text = "AIza... Gemini API 키 입력", color = TextMuted) },
+                    singleLine = true,
+                    visualTransformation = if (showGeminiKeyText) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        TextButton(onClick = { showGeminiKeyText = !showGeminiKeyText }) {
+                            Text(
+                                text = if (showGeminiKeyText) "숨김" else "보기",
+                                color = AccentBlue,
+                                fontSize = 12.sp
+                            )
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = AccentBlue,
+                        unfocusedBorderColor = SurfaceHighlight,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        focusedContainerColor = BgDark,
+                        unfocusedContainerColor = BgDark
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            if (geminiKeyDraft.isNotBlank()) {
+                                onSaveGeminiApiKey(geminiKeyDraft)
+                                geminiKeyDraft = ""
+                            }
+                        },
+                        enabled = geminiKeyDraft.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AccentBlue,
+                            contentColor = BgDark
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(text = "Gemini 키 저장", fontWeight = FontWeight.Bold)
+                    }
+                    if (settings.geminiApiKey.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                onClearGeminiApiKey()
+                                geminiKeyDraft = ""
+                            },
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(text = "삭제", color = AccentRed)
+                        }
+                    }
+                }
+            }
+
+            // 0-3. VND -> KRW Offline Exchange Rate
+            SettingsSectionCard(title = "메뉴 계산서 환율 (1,000 VND → KRW)") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = exchangeRateDraft,
+                        onValueChange = { input -> exchangeRateDraft = input.filter { it.isDigit() || it == '.' } },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        label = { Text("1,000동 당 원화") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = AccentGreen,
+                            unfocusedBorderColor = SurfaceHighlight,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            focusedContainerColor = BgDark,
+                            unfocusedContainerColor = BgDark
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            exchangeRateDraft.toDoubleOrNull()?.let { onSetExchangeRate(it) }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AccentGreen,
+                            contentColor = BgDark
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(text = "적용", fontWeight = FontWeight.Bold)
+                    }
+                }
+                Text(
+                    text = "현재: 1,000 VND ≈ ${settings.krwPer1000Vnd.roundToInt()}원 (오프라인 계산서에서도 적용)",
+                    color = TextMuted,
+                    fontSize = 11.sp
+                )
+            }
 
             // 1. Translation Mode
-            SettingsSectionCard(title = "번역 엔진 모드") {
+            SettingsSectionCard(title = "음성 번역 엔진 모드") {
                 TranslationMode.entries.forEach { mode ->
                     val selected = settings.translationMode == mode
                     Row(

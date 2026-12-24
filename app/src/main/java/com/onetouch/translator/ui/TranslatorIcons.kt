@@ -417,3 +417,345 @@ internal val CheckVector: ImageVector by lazy {
         }
     }.build()
 }
+
+internal val CameraVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "CameraVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(4f, 8f)
+            horizontalLineTo(7f)
+            lineTo(9f, 5f)
+            horizontalLineTo(15f)
+            lineTo(17f, 8f)
+            horizontalLineTo(20f)
+            verticalLineTo(19f)
+            horizontalLineTo(4f)
+            close()
+            moveTo(12f, 10.5f)
+            curveTo(13.93f, 10.5f, 15.5f, 12.07f, 15.5f, 14f)
+            curveTo(15.5f, 15.93f, 13.93f, 17.5f, 12f, 17.5f)
+            curveTo(10.07f, 17.5f, 8.5f, 15.93f, 8.5f, 14f)
+            curveTo(8.5f, 12.07f, 10.07f, 10.5f, 12f, 10.5f)
+            close()
+        }
+    }.build()
+}
+
+internal val ImageGalleryVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ImageGalleryVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(4f, 5f)
+            horizontalLineTo(20f)
+            verticalLineTo(19f)
+            horizontalLineTo(4f)
+            close()
+            moveTo(4f, 16f)
+            lineTo(9f, 11f)
+            lineTo(13f, 15f)
+            lineTo(16f, 12f)
+            lineTo(20f, 16f)
+        }
+        path(fill = SolidColor(Color.White)) {
+            moveTo(8.5f, 8.2f)
+            curveTo(9.33f, 8.2f, 10f, 8.87f, 10f, 9.7f)
+            curveTo(10f, 10.53f, 9.33f, 11.2f, 8.5f, 11.2f)
+            curveTo(7.67f, 11.2f, 7f, 10.53f, 7f, 9.7f)
+            curveTo(7f, 8.87f, 7.67f, 8.2f, 8.5f, 8.2f)
+            close()
+        }
+    }.build()
+}
+
+internal val CropVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "CropVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(7f, 3f)
+            verticalLineTo(17f)
+            horizontalLineTo(21f)
+            moveTo(3f, 7f)
+            horizontalLineTo(17f)
+            verticalLineTo(21f)
+        }
+    }.build()
+}
+
+internal val ReceiptVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ReceiptVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(6f, 3f)
+            horizontalLineTo(18f)
+            verticalLineTo(21f)
+            lineTo(15f, 19f)
+            lineTo(12f, 21f)
+            lineTo(9f, 19f)
+            lineTo(6f, 21f)
+            close()
+            moveTo(9f, 8f)
+            horizontalLineTo(15f)
+            moveTo(9f, 12f)
+            horizontalLineTo(15f)
+            moveTo(9f, 16f)
+            horizontalLineTo(12.5f)
+        }
+    }.build()
+}
+
+internal val ProductBoxVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ProductBoxVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(12f, 3f)
+            lineTo(20f, 7.5f)
+            verticalLineTo(16.5f)
+            lineTo(12f, 21f)
+            lineTo(4f, 16.5f)
+            verticalLineTo(7.5f)
+            close()
+            moveTo(4f, 7.5f)
+            lineTo(12f, 12f)
+            lineTo(20f, 7.5f)
+            moveTo(12f, 12f)
+            verticalLineTo(21f)
+        }
+    }.build()
+}
+
+internal val EditVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "EditVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(4f, 20f)
+            horizontalLineTo(8f)
+            lineTo(19f, 9f)
+            lineTo(15f, 5f)
+            lineTo(4f, 16f)
+            close()
+            moveTo(13f, 7f)
+            lineTo(17f, 11f)
+        }
+    }.build()
+}
+
+internal val PlusVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "PlusVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.4f,
+            strokeLineCap = StrokeCap.Round
+        ) {
+            moveTo(12f, 5f)
+            verticalLineTo(19f)
+            moveTo(5f, 12f)
+            horizontalLineTo(19f)
+        }
+    }.build()
+}
+
+internal val MinusVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "MinusVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.4f,
+            strokeLineCap = StrokeCap.Round
+        ) {
+            moveTo(5f, 12f)
+            horizontalLineTo(19f)
+        }
+    }.build()
+}
+
+internal val WarningVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "WarningVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(12f, 4f)
+            lineTo(21f, 20f)
+            horizontalLineTo(3f)
+            close()
+            moveTo(12f, 10f)
+            verticalLineTo(14f)
+            moveTo(12f, 17f)
+            verticalLineTo(17.2f)
+        }
+    }.build()
+}
+
+internal val CpuGpuVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "CpuGpuVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(7f, 7f)
+            horizontalLineTo(17f)
+            verticalLineTo(17f)
+            horizontalLineTo(7f)
+            close()
+            moveTo(10f, 10f)
+            horizontalLineTo(14f)
+            verticalLineTo(14f)
+            horizontalLineTo(10f)
+            close()
+            moveTo(9f, 3f)
+            verticalLineTo(7f)
+            moveTo(15f, 3f)
+            verticalLineTo(7f)
+            moveTo(9f, 17f)
+            verticalLineTo(21f)
+            moveTo(15f, 17f)
+            verticalLineTo(21f)
+            moveTo(3f, 9f)
+            horizontalLineTo(7f)
+            moveTo(3f, 15f)
+            horizontalLineTo(7f)
+            moveTo(17f, 9f)
+            horizontalLineTo(21f)
+            moveTo(17f, 15f)
+            horizontalLineTo(21f)
+        }
+    }.build()
+}
+
+internal val RotateRightVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "RotateRightVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(18f, 13f)
+            curveTo(18f, 16.31f, 15.31f, 19f, 12f, 19f)
+            curveTo(8.69f, 19f, 6f, 16.31f, 6f, 13f)
+            curveTo(6f, 9.69f, 8.69f, 7f, 12f, 7f)
+            horizontalLineTo(17f)
+            moveTo(14f, 4f)
+            lineTo(17f, 7f)
+            lineTo(14f, 10f)
+        }
+    }.build()
+}
+
+internal val FlashVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "FlashVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(13f, 2f)
+            lineTo(5f, 13f)
+            horizontalLineTo(11f)
+            lineTo(10f, 22f)
+            lineTo(19f, 10f)
+            horizontalLineTo(13f)
+            close()
+        }
+    }.build()
+}

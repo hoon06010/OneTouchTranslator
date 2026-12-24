@@ -1,3 +1,4 @@
-# Copy this file to local.properties and fill in your Android SDK path and Upstage Solar API key.
+# Copy this file to local.properties and fill in your Android SDK path and API keys.
 sdk.dir=/opt/android-sdk
 UPSTAGE_API_KEY=up_YOUR_UPSTAGE_API_KEY_HERE
+GEMINI_API_KEY=YOUR_GEMINI_API_KEY_HERE

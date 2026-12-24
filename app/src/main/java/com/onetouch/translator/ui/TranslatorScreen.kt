@@ -67,6 +67,9 @@ import com.onetouch.translator.model.TranslationDirection
 import com.onetouch.translator.model.TranslationEngine
 import com.onetouch.translator.model.TranslationMode
 import com.onetouch.translator.model.VoicePipeline
+import com.onetouch.translator.vision.GemmaModelLoadState
+import com.onetouch.translator.vision.MainHomeTab
+import com.onetouch.translator.vision.NormalizedRect
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.sin
@@ -105,6 +108,12 @@ private enum class ActiveSheet {
     SETTINGS
 }
 
+enum class CameraCaptureRequest {
+    PRODUCT_SINGLE,
+    MENU_HYBRID,
+    MENU_OFFLINE_CROP
+}
+
 @Composable
 fun OneTouchTranslatorTheme(content: @Composable () -> Unit) {
     MaterialTheme(
@@ -116,7 +125,12 @@ fun OneTouchTranslatorTheme(content: @Composable () -> Unit) {
 @Composable
 fun OneTouchTranslatorScreen(
     viewModel: TranslatorViewModel,
-    onRequestPermission: () -> Unit
+    visionViewModel: VisionViewModel,
+    onRequestPermission: () -> Unit,
+    onRequestCameraCapture: (CameraCaptureRequest) -> Unit,
+    onPickProductGallery: () -> Unit,
+    onPickMenuGallery: () -> Unit,
+    onImportGemmaModelFile: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -127,11 +141,26 @@ fun OneTouchTranslatorScreen(
     val historyEntries by viewModel.historyEntries.collectAsStateWithLifecycle()
     val isSpeaking by viewModel.isSpeaking.collectAsStateWithLifecycle()
 
+    val activeTab by visionViewModel.activeTab.collectAsStateWithLifecycle()
+    val gemmaState by visionViewModel.gemmaState.collectAsStateWithLifecycle()
+    val productState by visionViewModel.productState.collectAsStateWithLifecycle()
+    val menuState by visionViewModel.menuState.collectAsStateWithLifecycle()
+
     val hapticFeedback = LocalHapticFeedback.current
     val context = LocalContext.current
     var activeSheet by remember { mutableStateOf(ActiveSheet.NONE) }
     var textInputSeed by remember { mutableStateOf("") }
+
     val hasApiKey = remember(settings.customApiKey) { viewModel.hasEffectiveApiKey() }
+    val effectiveGeminiKey = remember(settings.geminiApiKey) { viewModel.effectiveGeminiApiKey() }
+    val hasGeminiApiKey = effectiveGeminiKey.isNotBlank()
+
+    LaunchedEffect(effectiveGeminiKey, settings.krwPer1000Vnd) {
+        visionViewModel.syncSettings(
+            effectiveGeminiApiKey = effectiveGeminiKey,
+            krwPer1000Vnd = settings.krwPer1000Vnd
+        )
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.hapticEvents.collect {
@@ -145,89 +174,185 @@ fun OneTouchTranslatorScreen(
         activeSheet = sheet
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = BgDark
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
+    fun switchTab(tab: MainHomeTab) {
+        if (tab != MainHomeTab.VOICE_TRANSLATOR) {
+            viewModel.cancelListeningToIdle()
+        }
+        visionViewModel.selectTab(tab)
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = BgDark
         ) {
-            TopStatusAndDirectionBar(
-                isOnline = isOnline,
-                mode = settings.translationMode,
-                solarModel = settings.solarModel,
-                hasApiKey = hasApiKey,
-                direction = settings.direction,
-                onToggleDirection = viewModel::toggleDirection,
-                onOpenSettings = { openSheet(ActiveSheet.SETTINGS) }
-            )
-
-            // Central canvas owns the full-screen tap gesture without interfering with top/bottom controls.
-            Box(
+            Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                    .fillMaxSize()
+                    .safeDrawingPadding()
             ) {
-                when (val state = uiState) {
-                    is TranslatorUiState.Idle -> {
-                        IdleContent(
-                            direction = settings.direction,
-                            onStartRecording = { viewModel.startNewRecording(forceRestart = true) }
-                        )
-                    }
+                TopStatusAndDirectionBar(
+                    activeTab = activeTab,
+                    isOnline = isOnline,
+                    gemmaState = gemmaState,
+                    mode = settings.translationMode,
+                    solarModel = settings.solarModel,
+                    hasApiKey = hasApiKey,
+                    direction = settings.direction,
+                    onToggleDirection = viewModel::toggleDirection,
+                    onOpenSettings = { openSheet(ActiveSheet.SETTINGS) }
+                )
 
-                    is TranslatorUiState.Listening -> {
-                        ListeningContent(
-                            state = state,
-                            direction = settings.direction,
-                            onStopRecording = viewModel::finishRecordingAndTranslate
-                        )
-                    }
+                ModeSwitcherBar(
+                    activeTab = activeTab,
+                    menuItemCount = menuState.items.size,
+                    onSelectTab = ::switchTab
+                )
 
-                    is TranslatorUiState.Translating -> {
-                        TranslatingContent(
-                            state = state,
-                            direction = settings.direction
-                        )
-                    }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    when (activeTab) {
+                        MainHomeTab.PRODUCT_TRANSLATE -> {
+                            ProductTranslatorContent(
+                                state = productState,
+                                gemmaState = gemmaState,
+                                isOnline = isOnline,
+                                hasGeminiApiKey = hasGeminiApiKey,
+                                onCaptureCamera = { onRequestCameraCapture(CameraCaptureRequest.PRODUCT_SINGLE) },
+                                onPickGallery = onPickProductGallery,
+                                onRecrop = visionViewModel::recropLastProduct,
+                                onResetIdle = visionViewModel::resetProductToIdle,
+                                onCloudFallback = {
+                                    visionViewModel.retryProductWithCloudFallback(effectiveGeminiKey)
+                                },
+                                onOpenModelSettings = { openSheet(ActiveSheet.SETTINGS) }
+                            )
+                        }
 
-                    is TranslatorUiState.Result -> {
-                        ResultContent(
-                            state = state,
-                            isSpeaking = isSpeaking,
-                            onToggleTts = viewModel::toggleTtsPlayback,
-                            onStartNewRecording = { viewModel.startNewRecording(forceRestart = true) }
-                        )
-                    }
+                        MainHomeTab.MENU_CALCULATOR -> {
+                            MenuCalculatorContent(
+                                state = menuState,
+                                isOnline = isOnline,
+                                hasGeminiApiKey = hasGeminiApiKey,
+                                onAddMenuCamera = { onRequestCameraCapture(CameraCaptureRequest.MENU_HYBRID) },
+                                onAddMenuGallery = onPickMenuGallery,
+                                onForceOfflineCropCamera = {
+                                    onRequestCameraCapture(CameraCaptureRequest.MENU_OFFLINE_CROP)
+                                },
+                                onSelectCategory = visionViewModel::selectCategory,
+                                onToggleSelectedOnly = visionViewModel::toggleShowSelectedOnly,
+                                onIncrement = visionViewModel::incrementItemQuantity,
+                                onDecrement = visionViewModel::decrementItemQuantity,
+                                onEditItem = visionViewModel::updateMenuItem,
+                                onDeleteItem = visionViewModel::deleteMenuItem,
+                                onSpeakOriginal = viewModel::speakVietnameseText,
+                                onResetQuantities = visionViewModel::resetQuantities,
+                                onClearAll = visionViewModel::clearAllMenuItems,
+                                onSetSplitCount = visionViewModel::setSplitCount,
+                                onDismissError = visionViewModel::dismissMenuError,
+                                onOpenSettings = { openSheet(ActiveSheet.SETTINGS) }
+                            )
+                        }
 
-                    is TranslatorUiState.Error -> {
-                        ErrorContent(
-                            state = state,
-                            onRetry = viewModel::retryLastTranslation,
-                            onRecordAgain = { viewModel.startNewRecording(forceRestart = true) },
-                            onStartOnDeviceVoice = viewModel::startOnDeviceFallbackRecording,
-                            onOpenTextInput = {
-                                openSheet(ActiveSheet.TEXT_INPUT, seedText = state.recognizedPreview.orEmpty())
-                            },
-                            onOpenPhrasebook = { openSheet(ActiveSheet.PHRASEBOOK) },
-                            onOpenSettings = { openSheet(ActiveSheet.SETTINGS) },
-                            onOpenOfflineSpeechSettings = {
-                                SystemSettingsNavigator.openOfflineSpeechSettings(context)
-                            },
-                            onRequestPermission = onRequestPermission
-                        )
+                        MainHomeTab.VOICE_TRANSLATOR -> {
+                            when (val state = uiState) {
+                                is TranslatorUiState.Idle -> {
+                                    IdleContent(
+                                        direction = settings.direction,
+                                        onStartRecording = { viewModel.startNewRecording(forceRestart = true) }
+                                    )
+                                }
+
+                                is TranslatorUiState.Listening -> {
+                                    ListeningContent(
+                                        state = state,
+                                        direction = settings.direction,
+                                        onStopRecording = viewModel::finishRecordingAndTranslate
+                                    )
+                                }
+
+                                is TranslatorUiState.Translating -> {
+                                    TranslatingContent(
+                                        state = state,
+                                        direction = settings.direction
+                                    )
+                                }
+
+                                is TranslatorUiState.Result -> {
+                                    ResultContent(
+                                        state = state,
+                                        isSpeaking = isSpeaking,
+                                        onToggleTts = viewModel::toggleTtsPlayback,
+                                        onStartNewRecording = { viewModel.startNewRecording(forceRestart = true) }
+                                    )
+                                }
+
+                                is TranslatorUiState.Error -> {
+                                    ErrorContent(
+                                        state = state,
+                                        onRetry = viewModel::retryLastTranslation,
+                                        onRecordAgain = { viewModel.startNewRecording(forceRestart = true) },
+                                        onStartOnDeviceVoice = viewModel::startOnDeviceFallbackRecording,
+                                        onOpenTextInput = {
+                                            openSheet(ActiveSheet.TEXT_INPUT, seedText = state.recognizedPreview.orEmpty())
+                                        },
+                                        onOpenPhrasebook = { openSheet(ActiveSheet.PHRASEBOOK) },
+                                        onOpenSettings = { openSheet(ActiveSheet.SETTINGS) },
+                                        onOpenOfflineSpeechSettings = {
+                                            SystemSettingsNavigator.openOfflineSpeechSettings(context)
+                                        },
+                                        onRequestPermission = onRequestPermission
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
-            }
 
-            BottomQuickActionBar(
-                historyCount = historyEntries.size,
-                onOpenTextInput = { openSheet(ActiveSheet.TEXT_INPUT) },
-                onOpenPhrasebook = { openSheet(ActiveSheet.PHRASEBOOK) },
-                onOpenHistory = { openSheet(ActiveSheet.HISTORY) },
-                onOpenSettings = { openSheet(ActiveSheet.SETTINGS) }
+                if (activeTab == MainHomeTab.VOICE_TRANSLATOR) {
+                    BottomQuickActionBar(
+                        historyCount = historyEntries.size,
+                        onOpenTextInput = { openSheet(ActiveSheet.TEXT_INPUT) },
+                        onOpenPhrasebook = { openSheet(ActiveSheet.PHRASEBOOK) },
+                        onOpenHistory = { openSheet(ActiveSheet.HISTORY) },
+                        onOpenSettings = { openSheet(ActiveSheet.SETTINGS) }
+                    )
+                }
+            }
+        }
+
+        // Full-screen custom Compose Cropper for Mode 1 (Product Translation)
+        val croppingProduct = productState as? ProductUiState.Cropping
+        if (croppingProduct != null) {
+            ImageCropperOverlay(
+                bitmap = croppingProduct.bitmap,
+                title = "번역할 상품 영역 크롭",
+                subtitle = "베트남어 성조가 뭉개지지 않도록 글자가 있는 영역만 드래그해 주세요.",
+                confirmLabel = "이 영역 상품 번역하기 (최대 1024px)",
+                initialCrop = NormalizedRect.DEFAULT_PRODUCT,
+                accentColor = AccentBlue,
+                onRotate90 = visionViewModel::rotateProductCropBitmap,
+                onConfirmCrop = visionViewModel::confirmProductCrop,
+                onCancel = visionViewModel::resetProductToIdle
+            )
+        }
+
+        // Full-screen custom Compose Cropper for Mode 2 (Offline Menu Section 3~5 items)
+        val pendingMenuCropBitmap = menuState.pendingCropBitmap
+        if (pendingMenuCropBitmap != null) {
+            ImageCropperOverlay(
+                bitmap = pendingMenuCropBitmap,
+                title = "오프라인 메뉴 영역 크롭 (3~5개)",
+                subtitle = "한 번에 3~5개 메뉴와 가격만 크게 잘라내면 정확도가 높아집니다.",
+                confirmLabel = "이 영역 메뉴 추출 및 누적 추가",
+                initialCrop = NormalizedRect.DEFAULT_MENU_SECTION,
+                accentColor = AccentAmber,
+                onRotate90 = visionViewModel::rotateMenuCropBitmap,
+                onConfirmCrop = visionViewModel::confirmMenuSectionCrop,
+                onCancel = visionViewModel::cancelMenuCrop
             )
         }
     }
@@ -277,9 +402,19 @@ fun OneTouchTranslatorScreen(
                 isOnline = isOnline,
                 isWifi = isWifi,
                 modelState = modelState,
+                gemmaState = gemmaState,
                 ttsReadiness = ttsReadiness,
                 onSaveApiKey = viewModel::saveApiKey,
                 onClearApiKey = viewModel::clearApiKey,
+                onSaveGeminiApiKey = viewModel::saveGeminiApiKey,
+                onClearGeminiApiKey = viewModel::clearGeminiApiKey,
+                onSetExchangeRate = viewModel::setKrwPer1000Vnd,
+                onDownloadGemmaModel = visionViewModel::startGemmaModelDownload,
+                onCancelGemmaDownload = visionViewModel::cancelGemmaModelDownload,
+                onImportGemmaModel = onImportGemmaModelFile,
+                onPreloadGemmaModel = visionViewModel::preloadGemmaModel,
+                onUnloadGemmaModel = visionViewModel::unloadGemmaModel,
+                onDeleteGemmaModel = visionViewModel::deleteGemmaModel,
                 onSelectSolarModel = viewModel::setSolarModel,
                 onSelectMode = viewModel::setTranslationMode,
                 onToggleAutoRecord = viewModel::setAutoRecordOnLaunch,
@@ -287,7 +422,10 @@ fun OneTouchTranslatorScreen(
                 onSelectTtsRate = viewModel::setTtsSpeechRate,
                 onDownloadModels = viewModel::downloadOfflineModels,
                 onDeleteModels = viewModel::deleteOfflineModels,
-                onRefreshStatuses = viewModel::refreshExternalStatuses,
+                onRefreshStatuses = {
+                    viewModel.refreshExternalStatuses()
+                    visionViewModel.refreshGemmaModelStatus()
+                },
                 onDismiss = { activeSheet = ActiveSheet.NONE }
             )
         }
@@ -296,7 +434,9 @@ fun OneTouchTranslatorScreen(
 
 @Composable
 private fun TopStatusAndDirectionBar(
+    activeTab: MainHomeTab,
     isOnline: Boolean,
+    gemmaState: GemmaModelLoadState,
     mode: TranslationMode,
     solarModel: SolarModel,
     hasApiKey: Boolean,
@@ -307,33 +447,41 @@ private fun TopStatusAndDirectionBar(
     val activeDecision = remember(mode, isOnline, hasApiKey) {
         HybridModeRouter.decideVoicePipeline(mode, isOnline, hasApiKey)
     }
-    val engineLabel = when (mode) {
-        TranslationMode.AUTO ->
-            if (activeDecision.pipeline == VoicePipeline.SOLAR_CLOUD_STT) {
-                "자동 · ${solarModel.shortBadge}"
-            } else {
-                "자동 · 온디바이스"
-            }
-        TranslationMode.ONLINE_SOLAR -> solarModel.shortBadge
-        TranslationMode.OFFLINE_ON_DEVICE -> "온디바이스 전용"
-    }
-    val engineColor = when {
-        mode == TranslationMode.OFFLINE_ON_DEVICE -> AccentAmber
-        activeDecision.pipeline == VoicePipeline.SOLAR_CLOUD_STT -> AccentBlue
-        else -> AccentAmber
+
+    val (secondBadgeLabel, secondBadgeColor) = if (activeTab == MainHomeTab.VOICE_TRANSLATOR) {
+        val label = when (mode) {
+            TranslationMode.AUTO ->
+                if (activeDecision.pipeline == VoicePipeline.SOLAR_CLOUD_STT) {
+                    "자동 · ${solarModel.shortBadge}"
+                } else {
+                    "자동 · 온디바이스"
+                }
+            TranslationMode.ONLINE_SOLAR -> solarModel.shortBadge
+            TranslationMode.OFFLINE_ON_DEVICE -> "온디바이스 전용"
+        }
+        val color = when {
+            mode == TranslationMode.OFFLINE_ON_DEVICE -> AccentAmber
+            activeDecision.pipeline == VoicePipeline.SOLAR_CLOUD_STT -> AccentBlue
+            else -> AccentAmber
+        }
+        label to color
+    } else {
+        gemmaBadgeStatus(gemmaState)
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
         ) {
+            // Network online/offline badge
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
@@ -343,7 +491,7 @@ private fun TopStatusAndDirectionBar(
                         color = (if (isOnline) AccentGreen else AccentAmber).copy(alpha = 0.55f),
                         shape = RoundedCornerShape(999.dp)
                     )
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 9.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
@@ -357,51 +505,154 @@ private fun TopStatusAndDirectionBar(
                     text = if (isOnline) "온라인" else "오프라인",
                     color = if (isOnline) AccentGreen else AccentAmber,
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
                 )
             }
 
+            // On-device VLM load status badge (or voice engine badge on Voice tab)
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(engineColor.copy(alpha = 0.14f))
-                    .border(1.dp, engineColor.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                    .background(secondBadgeColor.copy(alpha = 0.14f))
+                    .border(1.dp, secondBadgeColor.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
                     .clickable(onClick = onOpenSettings)
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .padding(horizontal = 9.dp, vertical = 6.dp)
             ) {
                 Text(
-                    text = engineLabel,
-                    color = engineColor,
+                    text = secondBadgeLabel,
+                    color = secondBadgeColor,
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
                 )
             }
         }
 
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(SurfaceDark)
-                .border(1.dp, SurfaceHighlight, RoundedCornerShape(999.dp))
-                .clickable(onClick = onToggleDirection)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Text(
-                text = "${direction.sourceFlag} ${direction.shortLabel} ${direction.targetFlag}",
-                color = TextPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Icon(
-                imageVector = SwapHorizVector,
-                contentDescription = "번역 방향 전환",
-                tint = AccentBlue,
-                modifier = Modifier.size(14.dp)
-            )
+        Spacer(modifier = Modifier.width(6.dp))
+
+        if (activeTab == MainHomeTab.VOICE_TRANSLATOR) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(SurfaceDark)
+                    .border(1.dp, SurfaceHighlight, RoundedCornerShape(999.dp))
+                    .clickable(onClick = onToggleDirection)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "${direction.sourceFlag} ${direction.shortLabel} ${direction.targetFlag}",
+                    color = TextPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Icon(
+                    imageVector = SwapHorizVector,
+                    contentDescription = "번역 방향 전환",
+                    tint = AccentBlue,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(SurfaceDark)
+                    .border(1.dp, SurfaceHighlight, RoundedCornerShape(999.dp))
+                    .clickable(onClick = onOpenSettings)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Icon(
+                    imageVector = SettingsVector,
+                    contentDescription = "모델 및 API 설정",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun ModeSwitcherBar(
+    activeTab: MainHomeTab,
+    menuItemCount: Int,
+    onSelectTab: (MainHomeTab) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 8.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(SurfaceDark)
+            .border(1.dp, SurfaceHighlight, RoundedCornerShape(14.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        MainHomeTab.entries.forEach { tab ->
+            val selected = tab == activeTab
+            val icon = when (tab) {
+                MainHomeTab.PRODUCT_TRANSLATE -> ProductBoxVector
+                MainHomeTab.MENU_CALCULATOR -> ReceiptVector
+                MainHomeTab.VOICE_TRANSLATOR -> MicVector
+            }
+            val label = if (tab == MainHomeTab.MENU_CALCULATOR && menuItemCount > 0) {
+                "${tab.title} ($menuItemCount)"
+            } else {
+                tab.title
+            }
+            val activeTint = when (tab) {
+                MainHomeTab.PRODUCT_TRANSLATE -> AccentBlue
+                MainHomeTab.MENU_CALCULATOR -> AccentGreen
+                MainHomeTab.VOICE_TRANSLATOR -> AccentAmber
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (selected) activeTint.copy(alpha = 0.2f) else Color.Transparent)
+                    .border(
+                        width = if (selected) 1.dp else 0.dp,
+                        color = if (selected) activeTint.copy(alpha = 0.65f) else Color.Transparent,
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .clickable { onSelectTab(tab) }
+                    .padding(vertical = 9.dp, horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (selected) activeTint else TextMuted,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = label,
+                    color = if (selected) TextPrimary else TextMuted,
+                    fontSize = 12.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+private fun gemmaBadgeStatus(state: GemmaModelLoadState): Pair<String, Color> = when (state) {
+    GemmaModelLoadState.NotInstalled -> "Gemma 4 · 미설치" to AccentAmber
+    is GemmaModelLoadState.Downloading -> "Gemma 4 · ${state.progressPercent}%" to AccentBlue
+    GemmaModelLoadState.Importing -> "Gemma 4 · 불러오는 중" to AccentBlue
+    is GemmaModelLoadState.InstalledIdle -> "Gemma 4 · 대기" to AccentGreen
+    is GemmaModelLoadState.Loading ->
+        (if (state.tryingGpu) "Gemma 4 · GPU 로딩" else "Gemma 4 · CPU 로딩") to AccentBlue
+    is GemmaModelLoadState.Ready -> "Gemma 4 · ${state.backend.badgeLabel}" to AccentGreen
+    is GemmaModelLoadState.Inferring -> "Gemma 4 · 추론 중" to AccentBlue
+    is GemmaModelLoadState.Error -> "Gemma 4 · 오류" to AccentRed
 }
 
 @Composable

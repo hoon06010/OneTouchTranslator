@@ -1,83 +1,67 @@
-# OneTouchTranslator (원터치 베트남어 통역)
+# OneTouchTranslator (베트남 여행 오프라인 상품 번역 + 메뉴판 자동 계산서 + 음성 통역)
 
-해외 여행 중 네트워크가 불안정하거나 완전히 끊기는 환경에서도 끊김 없이 소통할 수 있도록 설계된 **Upstage Solar 클라우드 + 온디바이스 오프라인 하이브리드 한↔베 통역 앱**입니다.
-
-핵심 UX인 **앱 실행 시 0클릭 즉시 음성 인식 시작 + 1.2초 무음 감지 자동 종료 + 큰 글씨 + 원할 때만 듣는 수동 TTS 재생**을 유지하면서, Upstage Solar 모델 선택(`solar-pro-4` / `solar-mini-4-5`), 오프라인 자동 폴백, 직접 입력 번역, 여행 회화집, 번역 기록, 인앱 설정을 제공합니다.
+베트남 여행 중 오프라인/온라인 환경 모두에서 사용할 수 있도록 설계된 **안드로이드용 [오프라인 상품 번역 + 하이브리드 메뉴판 자동 계산서 + 한↔베 원터치 음성 통역] 앱**입니다.
 
 ---
 
-## 하이브리드 동작 방식 (자동 폴백)
+## 주요 화면 및 모드 구성 (메인 홈 3탭 전환)
 
-상단 배지에서 실시간 네트워크 상태(`온라인` / `오프라인`)와 현재 선택된 엔진(`자동 · Solar Pro 4`, `자동 · Solar Mini 4.5`, `자동 · 온디바이스`, `Solar Pro 4`, `온디바이스 전용`)을 바로 확인할 수 있습니다.
+상단 배지에서 실시간 **네트워크 상태(`온라인` / `오프라인`, `ConnectivityManager`)** 와 **온디바이스 모델 상태(`Gemma 4 · 미설치 / 다운로드 N% / 대기 / GPU 로딩 / GPU / CPU 폴백 / 추론 중`)** 를 바로 확인할 수 있습니다.
 
-| 모드 | 동작 방식 | 추천 상황 |
-| --- | --- | --- |
-| **자동 (추천)** | 인터넷 연결 + API 키 설정 시 **Android 음성인식(STT) → Upstage Solar 번역** 우선 호출 → 오프라인·API 키 미설정·클라우드 오류 시 **온디바이스 ML Kit(`KO ↔ VI`)** 자동 전환 | 일반 여행 환경 (기본값) |
-| **온라인 전용 (Upstage Solar)** | Upstage Solar 클라우드 번역만 사용 (`solar-pro-4` 또는 `solar-mini-4-5`) | Wi-Fi/로밍이 안정적인 환경 |
-| **오프라인 전용 (온디바이스)** | 인터넷·API 키 없이 기기 내 오프라인 STT + Google ML Kit(`KO ↔ VI`) 번역 사용 | 비행기 모드, 지하, 데이터 절약 시 |
+### 모드 1: 상품 빠른 번역 (오프라인 기본)
+1. **CameraX 촬영 / 갤러리 선택 + 커스텀 크롭:** 베트남어 성조(dấu)가 뭉개지지 않도록 사용자가 번역할 영역만 드래그·확대·90° 회전해 크롭합니다.
+2. **온디바이스 VLM (`LiteRT-LM` + `Gemma 4 E4B`):** 크롭 이미지를 긴 변 최대 `1024px`로 리사이징해 로컬 `Gemma 4 E4B`에 전달합니다 (`Backend.GPU()` OpenCL 우선 적용, 초기화/추론 실패 시 `Backend.CPU()` 자동 폴백).
+3. **환각 방지 3항목 요약 카드:**
+   - **상품명 및 종류** (원문 텍스트 보조 표시)
+   - **핵심 특징·맛·용도** (1~2줄)
+   - **주의사항** (알레르기 유발 성분, 고수(`rau mùi` / `ngò`) 포함 여부, 사용법 등 — 감지 시 강조 표시)
 
-### 지원 Upstage Solar 모델 (`https://api.upstage.ai/v1/chat/completions`)
-- **`solar-pro-4` (추천, 기본값)**: 여행 회화 뉘앙스와 자연스러운 구어체 번역 품질 최적화 (`reasoning_effort: "none"`, `json_schema` strict 구조화 출력)
-- **`solar-mini-4-5` (초고속)**: 빠른 응답 속도와 가벼운 비용에 최적화된 실시간 통역 모델
+### 모드 2: 메뉴판 자동 계산서 (하이브리드)
+1. **이미지 입력:** 메뉴판 1장 이상 CameraX 연속 촬영 또는 갤러리 다중 업로드 (`1536px` 긴 변 리사이징, **JPEG 80%** 압축).
+2. **하이브리드 메뉴 파싱:**
+   - **[온라인]** `Gemini 2.5 Flash` API (`responseMimeType = "application/json"`, `responseSchema` Structured Output)로 전체 메뉴를 한 번에 추출합니다.
+   - **[오프라인 폴백]** 네트워크가 없거나 온라인 호출이 실패하면 안내 토스트를 띄우고, 영역 크롭 후 온디바이스 `Gemma 4 E4B`로 **3~5개 항목씩 부분 추출**해 리스트에 누적 추가(**`+ 메뉴 더 찍기`**)할 수 있습니다.
+3. **JSON 데이터 스키마:**
+   ```json
+   {
+     "currency": "VND",
+     "items": [
+       {
+         "id": "item_1",
+         "category": "음료",
+         "original_name": "Cà phê sữa đá",
+         "translated_name": "연유 아이스 커피",
+         "price": 35000,
+         "needs_review": false
+       }
+     ]
+   }
+   ```
+4. **자동 계산서 편의 기능:** 카테고리 필터, 가격 확인 필요(`needs_review`) 배지 및 항목 직접 수정, 수량 스테퍼, 실시간 VND 합계/예상 원화 환산(오프라인 환율 커스텀 설정), 1/N 더치페이 계산, 베트남어 주문 카드(`180° 뒤집기` + TTS 읽어주기).
 
-### 음성 실패 / 타임아웃 시 무손실(재발화 불필요) 폴백 UX
-Upstage Solar는 텍스트 기반 LLM이므로 모든 음성 입력은 Android `SpeechRecognizer`를 통해 텍스트로 인식됩니다.
-자동 모드에서 Upstage Solar 호출이 실패(오프라인·타임아웃·429·5xx 등)하면 **이미 인식된 텍스트를 ML Kit 온디바이스 번역으로 즉시 자동 폴백**합니다. ML Kit 모델이 미설치되었거나 온라인 전용 모드에서 실패한 경우에도 인식된 문장이 안전하게 보관되므로 다시 말하지 않고 아래 대안을 즉시 선택할 수 있습니다.
-1. **인식된 문장 재전송** (다시 말할 필요 없이 네트워크 복구 후 즉시 재전송)
-2. **온디바이스 모드로 바로 다시 말하기**
-3. **텍스트 직접 입력하여 즉시 번역** (오류 화면에서 열면 인식된 문장이 자동 입력되어 바로 수정·번역 가능)
-
-### 주요 여행 편의 기능
-- **양방향 번역 전환**: 상단 바 원탭 버튼으로 `KO → VI` / `VI → KO` 즉시 전환 (중앙 전체 화면 탭 제스처와 분리)
-- **결과 화면 강화**: 사용된 엔진/모델 배지(`Solar Pro 4` / `Solar Mini 4.5` / `온디바이스` / `회화집`), 번역문 복사, 원할 때만 재생하는 음성 듣기/중지, **180° 화면 뒤집기** (현지인에게 바로 보여주기)
-- **최근 번역 기록 (최대 30건)**: 다시 듣기, 복사, 결과 화면 다시 보기, 개별/전체 삭제 (`SharedPreferences` + `kotlinx.serialization`)
-- **오프라인 여행 회화집**: 네트워크·ML Kit 모델·API 키가 전혀 없어도 즉시 사용 가능 (식당/카페, 택시/이동, 쇼핑/흥정, 호텔/긴급)
-- **인앱 설정**: Upstage API 키 저장/삭제(마스킹 표시), Solar 모델 선택(`Solar Pro 4` / `Solar Mini 4.5`), 번역 모드, 0클릭 자동 녹음 ON/OFF, 번역 후 자동 음성 출력 ON/OFF(기본 OFF), TTS 속도(`0.75x` / `0.95x` / `1.15x`), ML Kit 모델 다운로드/삭제, 오프라인 TTS·STT 설정 바로가기
-
----
-
-## 출국 전 Wi-Fi에서 꼭 해둘 3가지 필수 체크리스트
-
-출국 전 집이나 공항 Wi-Fi 환경에서 아래 3가지를 완료해 두면 현지에서 데이터 없이도 음성 통역과 TTS가 안정적으로 동작합니다.
-
-1. **앱 내 ML Kit 오프라인 번역 모델 다운로드 (`KO ↔ VI`)**
-   - 앱 실행 → 하단 **설정** → **온디바이스 번역 모델 (ML Kit · KO ↔ VI)** → **`Wi-Fi에서 미리 다운로드`** 클릭
-   - 상태가 **`준비 완료 (오프라인 즉시 번역 가능)`** 로 바뀌는지 확인
-2. **기기 오프라인 음성 인식(STT) 팩 설치 (`한국어` / `베트남어`)**
-   - 앱 **설정** → **`오프라인 음성팩`** 버튼으로 기기 음성 설정 이동
-   - **오프라인 음성 인식** 목록에서 `한국어(대한민국)` 및 `베트남어(베트남)` 다운로드
-3. **베트남어/한국어 오프라인 TTS 음성팩 설치 확인**
-   - 앱 **설정** → **`TTS 설정 열기`** 버튼 이동 (Google 음성 서비스 권장)
-   - `베트남어` 및 `한국어` 음성 데이터 다운로드 후, 앱 설정 화면으로 돌아와 **`오프라인 음성 설치됨`** 상태 확인
-
-> 팁: 위 3가지가 미설치된 상태에서도 **오프라인 여행 회화집**은 앱에 내장되어 있어 즉시 사용할 수 있습니다.
+### 모드 3: 원터치 음성 통역 (기존 기능 유지)
+- 기존 **Upstage Solar(`solar-pro-4` / `solar-mini-4-5`) + ML Kit 온디바이스(`KO ↔ VI`)** 양방향 하이브리드 통역, 직접 입력, 여행 회화집, 최근 기록(30건), 180° 뒤집기, 수동 TTS 재생을 그대로 유지합니다.
+- 음성 자동 녹음은 **음성 통역 탭** 진입 시에만 동작하며, 상품 번역/메뉴 계산서 탭으로 전환 시 마이크를 즉시 해제합니다.
 
 ---
 
-## APK 설치 방법
+## 모델 및 API 키 설정 가이드
 
-1. 안드로이드 스마트폰으로 `app-debug.apk` 파일을 다운로드하거나 전송합니다.
-2. 파일 앱에서 APK를 탭하고, 안내가 나오면 **출처를 알 수 없는 앱 설치 허용**을 켭니다.
-3. 설치 완료 후 앱을 실행하고 **마이크 권한**을 허용합니다.
+### 1. 온디바이스 `Gemma 4 E4B` (`.litertlm`, 약 3.65GB) 설치
+대용량 모델 파일은 APK에 포함되지 않으며, 아래 3가지 방법 중 하나로 기기에 준비할 수 있습니다.
+1. **인앱 다운로드:** 우상단 **설정** → **`Wi-Fi에서 Gemma 4 E4B 다운로드`** (이어받기 지원).
+2. **기기 파일 불러오기 (오프라인):** PC나 SD카드에서 복사한 `gemma-4-E4B-it.litertlm`을 **설정** → **`기기 파일에서 불러오기 (.litertlm)`** 로 선택.
+3. **개발용 `adb push`:**
+   ```bash
+   adb push gemma-4-E4B-it.litertlm /data/local/tmp/gemma-4-E4B-it.litertlm
+   adb shell run-as com.onetouch.translator mkdir -p files/models
+   adb shell run-as com.onetouch.translator cp /data/local/tmp/gemma-4-E4B-it.litertlm files/models/
+   adb shell rm /data/local/tmp/gemma-4-E4B-it.litertlm
+   ```
 
-## 인앱 Upstage Solar API 키 설정 방법
-
-APK에는 개인 API 키를 넣지 않아도 빌드·배포할 수 있으며, 앱 안에서 직접 입력해 저장할 수 있습니다.
-1. [Upstage Console](https://console.upstage.ai)에 로그인 후 API 키(`up_...`)를 발급받습니다.
-2. 앱 하단 **설정** → **Upstage Solar API 키 (`UPSTAGE_API_KEY`)** 입력란에 붙여넣고 **`키 저장`** 을 누릅니다.
-3. 저장된 키는 마스킹 표시(`up_A••••••••7890`)되며 `SharedPreferences`에 보관됩니다.
-4. (선택) 개발 빌드 시 `local.properties` 또는 환경변수 `UPSTAGE_API_KEY`에 넣어두면 fallback 기본값으로 사용됩니다.
-
----
-
-## GitHub Actions로 APK 다운로드하는 방법
-
-저장소에 코드가 `push` 되거나 PR이 열릴 때마다 `.github/workflows/android-apk.yml` 워크플로우가 JVM 단위 테스트와 `app-debug.apk` 빌드를 자동으로 수행합니다.
-
-1. GitHub 저장소 상단의 **`Actions`** 탭을 엽니다.
-2. 가장 최근 성공한 **`Android Debug APK Build & Test`** 실행 항목을 클릭합니다.
-3. 하단 **Artifacts** 섹션에서 **`OneTouchTranslator-debug-apk`** 를 클릭해 압축 파일을 다운로드하고 압축을 풀면 `app-debug.apk`를 얻을 수 있습니다.
-4. `v*` 태그(예: `v1.0.0`)를 푸시하면 **Releases** 페이지에도 APK가 자동으로 첨부됩니다.
+### 2. API 키 설정
+- **Gemini 2.5 Flash API 키 (`GEMINI_API_KEY`):** 온라인 메뉴판 전체 자동 파싱에 사용. 앱 내 **설정** → **Gemini 2.5 Flash API 키**에서 저장하거나, 빌드 시 `local.properties` / 환경변수 `GEMINI_API_KEY`로 주입할 수 있습니다.
+- **Upstage Solar API 키 (`UPSTAGE_API_KEY`):** 음성 통역 탭 클라우드 번역에 사용. 앱 내 **설정** 또는 `local.properties` / 환경변수 `UPSTAGE_API_KEY`로 설정할 수 있습니다.
 
 ---
 
@@ -89,4 +73,4 @@ APK에는 개인 API 키를 넣지 않아도 빌드·배포할 수 있으며, �
 
 - 산출물: `app/build/outputs/apk/debug/app-debug.apk`
 - 테스트 리포트: `app/build/reports/tests/testDebugUnitTest/index.html`
-- 기술 스택: Kotlin 2.0.21, Jetpack Compose (BOM 2024.10.01), Material 3, OkHttp 4.12.0, `kotlinx-serialization-json` 1.7.3, Upstage Solar API (`solar-pro-4` / `solar-mini-4-5`), ML Kit Translate 17.0.3, compileSdk/targetSdk 35, minSdk 26
+- 주요 기술 스택: Kotlin `2.4.21`, Jetpack Compose (BOM `2024.10.01`), Material 3, MVVM, CameraX `1.4.1`, `ExifInterface 1.3.7`, Google AI Edge `LiteRT-LM` (`litertlm-android:0.19.1`), Gemini 2.5 Flash REST API, Upstage Solar API, ML Kit Translate `17.0.3`, `kotlinx-serialization-json 1.7.3`, OkHttp `4.12.0`, compileSdk/targetSdk `35`, minSdk `26`.

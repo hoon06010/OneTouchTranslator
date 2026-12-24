@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
@@ -25,6 +26,17 @@ val escapedUpstageApiKey = rawUpstageApiKey
     .replace("\\", "\\\\")
     .replace("\"", "\\\"")
 
+val rawGeminiApiKey = (localProperties.getProperty("GEMINI_API_KEY")
+    ?: System.getenv("GEMINI_API_KEY")
+    ?: "")
+    .trim()
+    .removeSurrounding("\"")
+    .removeSurrounding("'")
+
+val escapedGeminiApiKey = rawGeminiApiKey
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+
 android {
     namespace = "com.onetouch.translator"
     compileSdk = 35
@@ -37,6 +49,7 @@ android {
         versionName = "1.0.0"
 
         buildConfigField("String", "UPSTAGE_API_KEY", "\"$escapedUpstageApiKey\"")
+        buildConfigField("String", "GEMINI_API_KEY", "\"$escapedGeminiApiKey\"")
     }
 
     buildTypes {
@@ -54,10 +67,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
@@ -71,6 +80,12 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
@@ -93,6 +108,16 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.google.mlkit:translate:17.0.3")
+
+    // On-device VLM (LiteRT-LM for Gemma 4 E4B) - 0.19.1 uses Java 21 bytecode (major 65)
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.19.1")
+
+    // CameraX & EXIF orientation handling
+    implementation("androidx.camera:camera-core:1.4.1")
+    implementation("androidx.camera:camera-camera2:1.4.1")
+    implementation("androidx.camera:camera-lifecycle:1.4.1")
+    implementation("androidx.camera:camera-view:1.4.1")
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
