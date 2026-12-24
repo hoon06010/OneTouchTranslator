@@ -3,6 +3,36 @@ package com.onetouch.translator.model
 import kotlinx.serialization.Serializable
 
 /**
+ * Active Upstage Solar model aliases supported by `/v1/chat/completions`.
+ */
+@Serializable
+enum class SolarModel(
+    val modelId: String,
+    val label: String,
+    val shortBadge: String,
+    val description: String
+) {
+    SOLAR_PRO_4(
+        modelId = "solar-pro-4",
+        label = "Solar Pro 4 (추천)",
+        shortBadge = "Solar Pro 4",
+        description = "최고 번역 품질 · 여행 회화 뉘앙스 최적화"
+    ),
+    SOLAR_MINI_4_5(
+        modelId = "solar-mini-4-5",
+        label = "Solar Mini 4.5 (초고속)",
+        shortBadge = "Solar Mini 4.5",
+        description = "빠른 응답 속도 · 가벼운 실시간 통역"
+    );
+
+    companion object {
+        fun fromNameOrDefault(name: String?): SolarModel {
+            return entries.firstOrNull { it.name == name } ?: SOLAR_PRO_4
+        }
+    }
+}
+
+/**
  * User-selectable translation engine mode.
  */
 @Serializable
@@ -14,12 +44,12 @@ enum class TranslationMode(
     AUTO(
         label = "자동 (추천)",
         shortBadge = "자동",
-        description = "온라인·API 키 설정 시 Gemini 우선, 오프라인·오류 시 온디바이스 자동 폴백"
+        description = "온라인·API 키 설정 시 Upstage Solar 우선, 오프라인·오류 시 온디바이스 자동 폴백"
     ),
-    ONLINE_GEMINI(
-        label = "온라인 전용 (Gemini)",
-        shortBadge = "Gemini 전용",
-        description = "1-Hop 오디오 직접 번역 (최고 품질, 인터넷·API 키 필요)"
+    ONLINE_SOLAR(
+        label = "온라인 전용 (Upstage Solar)",
+        shortBadge = "Solar 전용",
+        description = "Upstage Solar 클라우드 번역만 사용 (최고 품질, 인터넷·API 키 필요)"
     ),
     OFFLINE_ON_DEVICE(
         label = "오프라인 전용 (온디바이스)",
@@ -87,7 +117,7 @@ enum class TranslationDirection(
  */
 @Serializable
 enum class TranslationEngine(val badgeLabel: String) {
-    GEMINI("Gemini"),
+    SOLAR("Upstage Solar"),
     ON_DEVICE("온디바이스"),
     PHRASEBOOK("회화집")
 }

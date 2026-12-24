@@ -2,24 +2,30 @@ package com.onetouch.translator.model
 
 /**
  * Voice capture/translation pipeline selected before listening begins.
+ *
+ * Upstage Solar is a text LLM, so both cloud and offline pipelines use Android
+ * SpeechRecognizer for STT, switching `EXTRA_PREFER_OFFLINE` and the translation engine.
  */
 enum class VoicePipeline {
-    GEMINI_AUDIO_1HOP,
+    SOLAR_CLOUD_STT,
     ON_DEVICE_STT_MLKIT
 }
 
 /**
- * Reason why an automatic fallback was chosen instead of Gemini.
+ * Reason why an automatic fallback was chosen instead of Upstage Solar.
  */
 enum class FallbackReason {
     NONE,
     OFFLINE,
     MISSING_API_KEY,
-    GEMINI_RUNTIME_FAILURE
+    SOLAR_RUNTIME_FAILURE
 }
 
 data class VoiceRouteDecision(
     val pipeline: VoicePipeline,
+    val preferOfflineStt: Boolean,
+    val primaryEngine: TranslationEngine,
+    val allowOnDeviceFallback: Boolean,
     val isAutoFallback: Boolean,
     val reason: FallbackReason
 )
@@ -30,11 +36,12 @@ data class TextRouteDecision(
     val fallbackReason: FallbackReason
 )
 
-data class AudioFailureAdvice(
-    val canRetrySavedAudio: Boolean,
+data class CloudFailureAdvice(
+    val canRetryRecognizedText: Boolean,
     val offerOnDeviceVoiceRetry: Boolean,
     val offerDirectTextInput: Boolean,
     val offerApiKeySettings: Boolean,
+    val offerModelDownloadSettings: Boolean,
     val bannerHint: String?
 )
 
@@ -48,33 +55,48 @@ object HybridModeRouter {
         hasApiKey: Boolean
     ): VoiceRouteDecision {
         return when (mode) {
-            TranslationMode.ONLINE_GEMINI -> VoiceRouteDecision(
-                pipeline = VoicePipeline.GEMINI_AUDIO_1HOP,
+            TranslationMode.ONLINE_SOLAR -> VoiceRouteDecision(
+                pipeline = VoicePipeline.SOLAR_CLOUD_STT,
+                preferOfflineStt = !isOnline,
+                primaryEngine = TranslationEngine.SOLAR,
+                allowOnDeviceFallback = false,
                 isAutoFallback = false,
                 reason = FallbackReason.NONE
             )
 
             TranslationMode.OFFLINE_ON_DEVICE -> VoiceRouteDecision(
                 pipeline = VoicePipeline.ON_DEVICE_STT_MLKIT,
+                preferOfflineStt = true,
+                primaryEngine = TranslationEngine.ON_DEVICE,
+                allowOnDeviceFallback = false,
                 isAutoFallback = false,
                 reason = FallbackReason.NONE
             )
 
             TranslationMode.AUTO -> when {
                 isOnline && hasApiKey -> VoiceRouteDecision(
-                    pipeline = VoicePipeline.GEMINI_AUDIO_1HOP,
+                    pipeline = VoicePipeline.SOLAR_CLOUD_STT,
+                    preferOfflineStt = false,
+                    primaryEngine = TranslationEngine.SOLAR,
+                    allowOnDeviceFallback = true,
                     isAutoFallback = false,
                     reason = FallbackReason.NONE
                 )
 
                 !isOnline -> VoiceRouteDecision(
                     pipeline = VoicePipeline.ON_DEVICE_STT_MLKIT,
+                    preferOfflineStt = true,
+                    primaryEngine = TranslationEngine.ON_DEVICE,
+                    allowOnDeviceFallback = false,
                     isAutoFallback = true,
                     reason = FallbackReason.OFFLINE
                 )
 
                 else -> VoiceRouteDecision(
                     pipeline = VoicePipeline.ON_DEVICE_STT_MLKIT,
+                    preferOfflineStt = false,
+                    primaryEngine = TranslationEngine.ON_DEVICE,
+                    allowOnDeviceFallback = false,
                     isAutoFallback = true,
                     reason = FallbackReason.MISSING_API_KEY
                 )
@@ -88,8 +110,8 @@ object HybridModeRouter {
         hasApiKey: Boolean
     ): TextRouteDecision {
         return when (mode) {
-            TranslationMode.ONLINE_GEMINI -> TextRouteDecision(
-                primaryEngine = TranslationEngine.GEMINI,
+            TranslationMode.ONLINE_SOLAR -> TextRouteDecision(
+                primaryEngine = TranslationEngine.SOLAR,
                 allowOnDeviceFallback = false,
                 fallbackReason = FallbackReason.NONE
             )
@@ -102,7 +124,7 @@ object HybridModeRouter {
 
             TranslationMode.AUTO -> when {
                 isOnline && hasApiKey -> TextRouteDecision(
-                    primaryEngine = TranslationEngine.GEMINI,
+                    primaryEngine = TranslationEngine.SOLAR,
                     allowOnDeviceFallback = true,
                     fallbackReason = FallbackReason.NONE
                 )
@@ -149,37 +171,42 @@ object HybridModeRouter {
         }
     }
 
-    fun buildAudioFailureAdvice(
+    fun buildCloudFailureAdvice(
         mode: TranslationMode,
         errorKind: TranslationErrorKind,
-        hasSavedAudioFile: Boolean
-    ): AudioFailureAdvice {
+        hasRecognizedText: Boolean,
+        fallbackModelMissing: Boolean = false
+    ): CloudFailureAdvice {
         val offerApiKeySettings = errorKind == TranslationErrorKind.MISSING_API_KEY ||
             errorKind == TranslationErrorKind.AUTH_ERROR
 
         val bannerHint = when {
-            mode == TranslationMode.AUTO && hasSavedAudioFile && (
+            fallbackModelMissing && hasRecognizedText ->
+                "인식된 문장은 안전하게 보관되어 있습니다. 설정에서 온디바이스 모델을 다운로드하거나 네트워크 복구 후 '재전송'을 눌러 주세요."
+
+            mode == TranslationMode.AUTO && hasRecognizedText && (
                 errorKind == TranslationErrorKind.OFFLINE ||
                     errorKind == TranslationErrorKind.TIMEOUT ||
                     errorKind == TranslationErrorKind.NETWORK_IO ||
                     errorKind == TranslationErrorKind.RATE_LIMITED ||
                     errorKind == TranslationErrorKind.SERVER_ERROR
-                ) -> "방금 녹음한 파일은 안전하게 보관되어 있습니다. 다시 말하지 않고 '재전송'하거나, 아래에서 온디바이스 음성·직접 입력으로 바로 번역할 수 있습니다."
+                ) -> "방금 인식된 문장은 안전하게 보관되어 있습니다. 다시 말하지 않고 '재전송'하거나, 아래에서 온디바이스 음성·직접 입력 수정으로 바로 번역할 수 있습니다."
 
             mode == TranslationMode.AUTO && offerApiKeySettings ->
-                "API 키를 확인하기 전에도 온디바이스 음성 또는 텍스트 직접 입력으로 바로 통역할 수 있습니다."
+                "Upstage API 키를 확인하기 전에도 온디바이스 번역 또는 오프라인 회화집으로 바로 통역할 수 있습니다."
 
-            hasSavedAudioFile ->
-                "녹음 파일이 보관 중입니다. 네트워크 복구 후 '재전송'을 누르면 다시 말할 필요가 없습니다."
+            hasRecognizedText ->
+                "인식된 문장이 보관 중입니다. 네트워크 복구 후 '재전송'을 누르면 다시 말할 필요가 없습니다."
 
             else -> null
         }
 
-        return AudioFailureAdvice(
-            canRetrySavedAudio = hasSavedAudioFile,
+        return CloudFailureAdvice(
+            canRetryRecognizedText = hasRecognizedText,
             offerOnDeviceVoiceRetry = true,
             offerDirectTextInput = true,
             offerApiKeySettings = offerApiKeySettings,
+            offerModelDownloadSettings = fallbackModelMissing,
             bannerHint = bannerHint
         )
     }

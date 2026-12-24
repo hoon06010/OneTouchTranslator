@@ -1,5 +1,5 @@
 # Add project specific ProGuard rules here.
-# Keep kotlinx.serialization generated serializers for TranslationResult and Gemini payloads.
+# Keep kotlinx.serialization generated serializers for TranslationResult and Upstage Solar payloads.
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** {

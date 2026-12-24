@@ -14,14 +14,14 @@ val localProperties = Properties().apply {
     }
 }
 
-val rawGeminiApiKey = (localProperties.getProperty("GEMINI_API_KEY")
-    ?: System.getenv("GEMINI_API_KEY")
+val rawUpstageApiKey = (localProperties.getProperty("UPSTAGE_API_KEY")
+    ?: System.getenv("UPSTAGE_API_KEY")
     ?: "")
     .trim()
     .removeSurrounding("\"")
     .removeSurrounding("'")
 
-val escapedGeminiApiKey = rawGeminiApiKey
+val escapedUpstageApiKey = rawUpstageApiKey
     .replace("\\", "\\\\")
     .replace("\"", "\\\"")
 
@@ -36,7 +36,7 @@ android {
         versionCode = 1
         versionName = "1.0.0"
 
-        buildConfigField("String", "GEMINI_API_KEY", "\"$escapedGeminiApiKey\"")
+        buildConfigField("String", "UPSTAGE_API_KEY", "\"$escapedUpstageApiKey\"")
     }
 
     buildTypes {

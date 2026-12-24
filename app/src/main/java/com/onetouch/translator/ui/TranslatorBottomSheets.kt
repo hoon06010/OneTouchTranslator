@@ -60,6 +60,7 @@ import com.onetouch.translator.data.AppSettings
 import com.onetouch.translator.model.HybridModeRouter
 import com.onetouch.translator.model.MlKitModelState
 import com.onetouch.translator.model.PhraseCategory
+import com.onetouch.translator.model.SolarModel
 import com.onetouch.translator.model.TranslationDirection
 import com.onetouch.translator.model.TranslationEngine
 import com.onetouch.translator.model.TranslationHistoryEntry
@@ -78,22 +79,24 @@ import java.util.Locale
 internal fun TextInputBottomSheet(
     direction: TranslationDirection,
     mode: TranslationMode,
+    solarModel: SolarModel,
     isOnline: Boolean,
     hasApiKey: Boolean,
+    initialText: String = "",
     onToggleDirection: () -> Unit,
     onTranslate: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var inputText by remember { mutableStateOf("") }
+    var inputText by remember(initialText) { mutableStateOf(initialText) }
     val decision = remember(mode, isOnline, hasApiKey) {
         HybridModeRouter.decideTextPipeline(mode, isOnline, hasApiKey)
     }
     val engineHint = when {
-        decision.primaryEngine == TranslationEngine.GEMINI && decision.allowOnDeviceFallback ->
-            "Gemini 우선 호출 (실패 시 온디바이스 자동 폴백)"
-        decision.primaryEngine == TranslationEngine.GEMINI ->
-            "온라인 전용 (Gemini)"
+        decision.primaryEngine == TranslationEngine.SOLAR && decision.allowOnDeviceFallback ->
+            "${solarModel.shortBadge} 우선 호출 (실패 시 온디바이스 자동 폴백)"
+        decision.primaryEngine == TranslationEngine.SOLAR ->
+            "온라인 전용 (${solarModel.shortBadge})"
         else ->
             "온디바이스 ML Kit 오프라인 번역"
     }
@@ -142,8 +145,8 @@ internal fun TextInputBottomSheet(
                 }
 
                 Text(
-                    text = if (decision.primaryEngine == TranslationEngine.GEMINI) "Gemini" else "온디바이스",
-                    color = if (decision.primaryEngine == TranslationEngine.GEMINI) AccentBlue else AccentAmber,
+                    text = if (decision.primaryEngine == TranslationEngine.SOLAR) solarModel.shortBadge else "온디바이스",
+                    color = if (decision.primaryEngine == TranslationEngine.SOLAR) AccentBlue else AccentAmber,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -536,6 +539,7 @@ internal fun SettingsBottomSheet(
     ttsReadiness: TtsReadiness,
     onSaveApiKey: (String) -> Unit,
     onClearApiKey: () -> Unit,
+    onSelectSolarModel: (SolarModel) -> Unit,
     onSelectMode: (TranslationMode) -> Unit,
     onToggleAutoRecord: (Boolean) -> Unit,
     onSelectTtsRate: (TtsSpeechRate) -> Unit,
@@ -549,9 +553,9 @@ internal fun SettingsBottomSheet(
     var apiKeyDraft by remember(settings.customApiKey) { mutableStateOf("") }
     var showKeyText by remember { mutableStateOf(false) }
 
-    val hasBuildConfigKey = remember { BuildConfig.GEMINI_API_KEY.isNotBlank() }
+    val hasBuildConfigKey = remember { BuildConfig.UPSTAGE_API_KEY.isNotBlank() }
     val effectiveKey = remember(settings.customApiKey) {
-        HybridModeRouter.resolveEffectiveApiKey(settings.customApiKey, BuildConfig.GEMINI_API_KEY)
+        HybridModeRouter.resolveEffectiveApiKey(settings.customApiKey, BuildConfig.UPSTAGE_API_KEY)
     }
 
     ModalBottomSheet(
@@ -598,6 +602,50 @@ internal fun SettingsBottomSheet(
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = mode.description,
+                                color = TextMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                        if (selected) {
+                            Icon(
+                                imageVector = CheckVector,
+                                contentDescription = "선택됨",
+                                tint = AccentBlue,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 1-2. Upstage Solar Model Selector
+            SettingsSectionCard(title = "Upstage Solar 모델 선택") {
+                SolarModel.entries.forEach { model ->
+                    val selected = settings.solarModel == model
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) AccentBlue.copy(alpha = 0.14f) else BgDark)
+                            .border(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) AccentBlue else SurfaceHighlight,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable { onSelectSolarModel(model) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = model.label,
+                                color = if (selected) AccentBlue else TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "${model.modelId} · ${model.description}",
                                 color = TextMuted,
                                 fontSize = 12.sp
                             )
@@ -756,8 +804,8 @@ internal fun SettingsBottomSheet(
                 }
             }
 
-            // 4. Gemini API Key
-            SettingsSectionCard(title = "Gemini API 키") {
+            // 4. Upstage Solar API Key
+            SettingsSectionCard(title = "Upstage Solar API 키 (UPSTAGE_API_KEY)") {
                 val keySourceNote = when {
                     settings.customApiKey.isNotBlank() ->
                         "현재 적용됨 (인앱 저장): ${HybridModeRouter.maskApiKey(effectiveKey)}"
@@ -775,7 +823,7 @@ internal fun SettingsBottomSheet(
                     value = apiKeyDraft,
                     onValueChange = { apiKeyDraft = it },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text(text = "AIza... 새 API 키 입력", color = TextMuted) },
+                    placeholder = { Text(text = "up_... 새 API 키 입력", color = TextMuted) },
                     singleLine = true,
                     visualTransformation = if (showKeyText) {
                         VisualTransformation.None
@@ -992,7 +1040,7 @@ internal fun MiniBadge(text: String, color: Color) {
 }
 
 internal fun engineAccentColor(engine: TranslationEngine): Color = when (engine) {
-    TranslationEngine.GEMINI -> AccentBlue
+    TranslationEngine.SOLAR -> AccentBlue
     TranslationEngine.ON_DEVICE -> AccentAmber
     TranslationEngine.PHRASEBOOK -> AccentGreen
 }

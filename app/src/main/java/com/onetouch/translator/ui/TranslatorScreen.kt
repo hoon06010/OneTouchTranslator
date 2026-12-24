@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.onetouch.translator.model.HybridModeRouter
+import com.onetouch.translator.model.SolarModel
 import com.onetouch.translator.model.TranslationDirection
 import com.onetouch.translator.model.TranslationEngine
 import com.onetouch.translator.model.TranslationMode
@@ -129,6 +130,7 @@ fun OneTouchTranslatorScreen(
     val hapticFeedback = LocalHapticFeedback.current
     val context = LocalContext.current
     var activeSheet by remember { mutableStateOf(ActiveSheet.NONE) }
+    var textInputSeed by remember { mutableStateOf("") }
     val hasApiKey = remember(settings.customApiKey) { viewModel.hasEffectiveApiKey() }
 
     LaunchedEffect(viewModel) {
@@ -137,8 +139,9 @@ fun OneTouchTranslatorScreen(
         }
     }
 
-    fun openSheet(sheet: ActiveSheet) {
+    fun openSheet(sheet: ActiveSheet, seedText: String = "") {
         viewModel.cancelListeningToIdle()
+        textInputSeed = if (sheet == ActiveSheet.TEXT_INPUT) seedText else ""
         activeSheet = sheet
     }
 
@@ -154,6 +157,7 @@ fun OneTouchTranslatorScreen(
             TopStatusAndDirectionBar(
                 isOnline = isOnline,
                 mode = settings.translationMode,
+                solarModel = settings.solarModel,
                 hasApiKey = hasApiKey,
                 direction = settings.direction,
                 onToggleDirection = viewModel::toggleDirection,
@@ -204,7 +208,9 @@ fun OneTouchTranslatorScreen(
                             onRetry = viewModel::retryLastTranslation,
                             onRecordAgain = { viewModel.startNewRecording(forceRestart = true) },
                             onStartOnDeviceVoice = viewModel::startOnDeviceFallbackRecording,
-                            onOpenTextInput = { openSheet(ActiveSheet.TEXT_INPUT) },
+                            onOpenTextInput = {
+                                openSheet(ActiveSheet.TEXT_INPUT, seedText = state.recognizedPreview.orEmpty())
+                            },
                             onOpenPhrasebook = { openSheet(ActiveSheet.PHRASEBOOK) },
                             onOpenSettings = { openSheet(ActiveSheet.SETTINGS) },
                             onOpenOfflineSpeechSettings = {
@@ -233,11 +239,16 @@ fun OneTouchTranslatorScreen(
             TextInputBottomSheet(
                 direction = settings.direction,
                 mode = settings.translationMode,
+                solarModel = settings.solarModel,
                 isOnline = isOnline,
                 hasApiKey = hasApiKey,
+                initialText = textInputSeed,
                 onToggleDirection = viewModel::toggleDirection,
                 onTranslate = viewModel::translateDirectText,
-                onDismiss = { activeSheet = ActiveSheet.NONE }
+                onDismiss = {
+                    textInputSeed = ""
+                    activeSheet = ActiveSheet.NONE
+                }
             )
         }
 
@@ -268,6 +279,7 @@ fun OneTouchTranslatorScreen(
                 ttsReadiness = ttsReadiness,
                 onSaveApiKey = viewModel::saveApiKey,
                 onClearApiKey = viewModel::clearApiKey,
+                onSelectSolarModel = viewModel::setSolarModel,
                 onSelectMode = viewModel::setTranslationMode,
                 onToggleAutoRecord = viewModel::setAutoRecordOnLaunch,
                 onSelectTtsRate = viewModel::setTtsSpeechRate,
@@ -284,6 +296,7 @@ fun OneTouchTranslatorScreen(
 private fun TopStatusAndDirectionBar(
     isOnline: Boolean,
     mode: TranslationMode,
+    solarModel: SolarModel,
     hasApiKey: Boolean,
     direction: TranslationDirection,
     onToggleDirection: () -> Unit,
@@ -294,13 +307,17 @@ private fun TopStatusAndDirectionBar(
     }
     val engineLabel = when (mode) {
         TranslationMode.AUTO ->
-            if (activeDecision.pipeline == VoicePipeline.GEMINI_AUDIO_1HOP) "자동 · Gemini" else "자동 · 온디바이스"
-        TranslationMode.ONLINE_GEMINI -> "Gemini 전용"
+            if (activeDecision.pipeline == VoicePipeline.SOLAR_CLOUD_STT) {
+                "자동 · ${solarModel.shortBadge}"
+            } else {
+                "자동 · 온디바이스"
+            }
+        TranslationMode.ONLINE_SOLAR -> solarModel.shortBadge
         TranslationMode.OFFLINE_ON_DEVICE -> "온디바이스 전용"
     }
     val engineColor = when {
         mode == TranslationMode.OFFLINE_ON_DEVICE -> AccentAmber
-        activeDecision.pipeline == VoicePipeline.GEMINI_AUDIO_1HOP -> AccentBlue
+        activeDecision.pipeline == VoicePipeline.SOLAR_CLOUD_STT -> AccentBlue
         else -> AccentAmber
     }
 
@@ -568,7 +585,7 @@ private fun ListeningContent(
     }
 
     val pipelineBadge = when (state.activePipeline) {
-        VoicePipeline.GEMINI_AUDIO_1HOP -> "Gemini 1-Hop 녹음"
+        VoicePipeline.SOLAR_CLOUD_STT -> "음성인식 → Upstage Solar"
         VoicePipeline.ON_DEVICE_STT_MLKIT ->
             if (state.isAutoFallback) "온디바이스 자동 폴백" else "온디바이스 음성인식"
     }
@@ -726,6 +743,11 @@ private fun TranslatingContent(
     direction: TranslationDirection
 ) {
     val engineColor = engineAccentColor(state.engine)
+    val badgeText = if (state.engine == TranslationEngine.SOLAR) {
+        "${state.solarModel.shortBadge} 번역 중"
+    } else {
+        "${state.engine.badgeLabel} 번역 엔진"
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -740,7 +762,7 @@ private fun TranslatingContent(
             strokeWidth = 6.dp
         )
         Spacer(modifier = Modifier.height(24.dp))
-        MiniBadge(text = "${state.engine.badgeLabel} 번역 엔진", color = engineColor)
+        MiniBadge(text = badgeText, color = engineColor)
         Spacer(modifier = Modifier.height(14.dp))
         Text(
             text = "${direction.targetKoreanName}로 번역 중...",
@@ -811,8 +833,13 @@ private fun ResultContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val engineBadgeText = when {
+                state.isAutoFallback -> "${state.engine.badgeLabel} (자동 폴백)"
+                !state.solarModelLabel.isNullOrBlank() -> state.solarModelLabel
+                else -> state.engine.badgeLabel
+            }
             MiniBadge(
-                text = if (state.isAutoFallback) "${state.engine.badgeLabel} (자동 폴백)" else state.engine.badgeLabel,
+                text = engineBadgeText,
                 color = engineColor
             )
             Box(
@@ -1031,6 +1058,27 @@ private fun ErrorContent(
             textAlign = TextAlign.Center
         )
 
+        if (!state.recognizedPreview.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(SurfaceDark)
+                    .border(1.dp, AccentBlue.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = "인식된 문장: \"${state.recognizedPreview}\"",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
         if (!state.fallbackHint.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(10.dp))
             Box(
@@ -1064,7 +1112,7 @@ private fun ErrorContent(
             ) {
                 Icon(imageVector = RefreshVector, contentDescription = "재전송", modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(text = "저장된 녹음 재전송 (다시 말하기 불필요)", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(text = "인식된 문장 재전송 (다시 말하기 불필요)", fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
             Spacer(modifier = Modifier.height(10.dp))
         }

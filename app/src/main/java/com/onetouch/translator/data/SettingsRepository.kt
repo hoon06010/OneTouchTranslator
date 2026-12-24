@@ -2,6 +2,7 @@ package com.onetouch.translator.data
 
 import com.onetouch.translator.BuildConfig
 import com.onetouch.translator.model.HybridModeRouter
+import com.onetouch.translator.model.SolarModel
 import com.onetouch.translator.model.TranslationDirection
 import com.onetouch.translator.model.TranslationMode
 import com.onetouch.translator.model.TtsSpeechRate
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class AppSettings(
     val customApiKey: String = "",
+    val solarModel: SolarModel = SolarModel.SOLAR_PRO_4,
     val translationMode: TranslationMode = TranslationMode.AUTO,
     val direction: TranslationDirection = TranslationDirection.KO_TO_VI,
     val autoRecordOnLaunch: Boolean = true,
@@ -18,7 +20,7 @@ data class AppSettings(
 )
 
 /**
- * Persists user settings (API key, hybrid mode, direction, auto-record, TTS rate).
+ * Persists user settings (Upstage API key, Solar model, hybrid mode, direction, auto-record, TTS rate).
  */
 class SettingsRepository(
     private val storage: KeyValueStorage
@@ -28,6 +30,7 @@ class SettingsRepository(
 
     private fun loadInitial(): AppSettings {
         val customApiKey = storage.getString(KEY_CUSTOM_API_KEY, "").orEmpty().trim()
+        val solarModelName = storage.getString(KEY_SOLAR_MODEL, SolarModel.SOLAR_PRO_4.name)
         val modeName = storage.getString(KEY_TRANSLATION_MODE, TranslationMode.AUTO.name)
         val directionName = storage.getString(KEY_DIRECTION, TranslationDirection.KO_TO_VI.name)
         val autoRecord = storage.getBoolean(KEY_AUTO_RECORD_ON_LAUNCH, true)
@@ -35,6 +38,7 @@ class SettingsRepository(
 
         return AppSettings(
             customApiKey = customApiKey,
+            solarModel = SolarModel.fromNameOrDefault(solarModelName),
             translationMode = TranslationMode.entries.firstOrNull { it.name == modeName }
                 ?: TranslationMode.AUTO,
             direction = TranslationDirection.entries.firstOrNull { it.name == directionName }
@@ -57,6 +61,11 @@ class SettingsRepository(
     fun clearCustomApiKey() {
         storage.remove(KEY_CUSTOM_API_KEY)
         _settings.value = _settings.value.copy(customApiKey = "")
+    }
+
+    fun setSolarModel(model: SolarModel) {
+        storage.putString(KEY_SOLAR_MODEL, model.name)
+        _settings.value = _settings.value.copy(solarModel = model)
     }
 
     fun setTranslationMode(mode: TranslationMode) {
@@ -85,13 +94,14 @@ class SettingsRepository(
         _settings.value = _settings.value.copy(ttsSpeechRate = rate)
     }
 
-    fun resolveEffectiveApiKey(buildConfigApiKey: String = BuildConfig.GEMINI_API_KEY): String {
+    fun resolveEffectiveApiKey(buildConfigApiKey: String = BuildConfig.UPSTAGE_API_KEY): String {
         return HybridModeRouter.resolveEffectiveApiKey(_settings.value.customApiKey, buildConfigApiKey)
     }
 
     companion object {
         const val PREFS_NAME = "translator_settings"
-        private const val KEY_CUSTOM_API_KEY = "gemini_api_key"
+        private const val KEY_CUSTOM_API_KEY = "upstage_api_key"
+        private const val KEY_SOLAR_MODEL = "solar_model"
         private const val KEY_TRANSLATION_MODE = "translation_mode"
         private const val KEY_DIRECTION = "translation_direction"
         private const val KEY_AUTO_RECORD_ON_LAUNCH = "auto_record_on_launch"

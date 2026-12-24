@@ -3,6 +3,7 @@ package com.onetouch.translator
 import com.onetouch.translator.data.InMemoryKeyValueStorage
 import com.onetouch.translator.data.SettingsRepository
 import com.onetouch.translator.model.PhraseCategory
+import com.onetouch.translator.model.SolarModel
 import com.onetouch.translator.model.TranslationDirection
 import com.onetouch.translator.model.TranslationMode
 import com.onetouch.translator.model.TravelPhrasebook
@@ -37,11 +38,12 @@ class TranslationDirectionAndPhrasebookTest {
     }
 
     @Test
-    fun settingsRepository_persistsDirectionModeKeyRateAndAutoRecord() {
+    fun settingsRepository_persistsDirectionModeSolarModelKeyRateAndAutoRecord() {
         val storage = InMemoryKeyValueStorage()
         val repo = SettingsRepository(storage)
 
         assertEquals(TranslationMode.AUTO, repo.settings.value.translationMode)
+        assertEquals(SolarModel.SOLAR_PRO_4, repo.settings.value.solarModel)
         assertEquals(TranslationDirection.KO_TO_VI, repo.settings.value.direction)
         assertTrue(repo.settings.value.autoRecordOnLaunch)
         assertEquals(TtsSpeechRate.NORMAL, repo.settings.value.ttsSpeechRate)
@@ -49,20 +51,22 @@ class TranslationDirectionAndPhrasebookTest {
         val toggled = repo.toggleDirection()
         assertEquals(TranslationDirection.VI_TO_KO, toggled)
         repo.setTranslationMode(TranslationMode.OFFLINE_ON_DEVICE)
+        repo.setSolarModel(SolarModel.SOLAR_MINI_4_5)
         repo.setAutoRecordOnLaunch(false)
         repo.setTtsSpeechRate(TtsSpeechRate.SLOW)
-        repo.setCustomApiKey("  my-secret-key  ")
+        repo.setCustomApiKey("  up_secret_key  ")
 
         val reloaded = SettingsRepository(storage)
         assertEquals(TranslationDirection.VI_TO_KO, reloaded.settings.value.direction)
         assertEquals(TranslationMode.OFFLINE_ON_DEVICE, reloaded.settings.value.translationMode)
+        assertEquals(SolarModel.SOLAR_MINI_4_5, reloaded.settings.value.solarModel)
         assertFalse(reloaded.settings.value.autoRecordOnLaunch)
         assertEquals(TtsSpeechRate.SLOW, reloaded.settings.value.ttsSpeechRate)
-        assertEquals("my-secret-key", reloaded.settings.value.customApiKey)
-        assertEquals("my-secret-key", reloaded.resolveEffectiveApiKey("fallback-key"))
+        assertEquals("up_secret_key", reloaded.settings.value.customApiKey)
+        assertEquals("up_secret_key", reloaded.resolveEffectiveApiKey("up_fallback_key"))
 
         reloaded.clearCustomApiKey()
-        assertEquals("fallback-key", reloaded.resolveEffectiveApiKey("fallback-key"))
+        assertEquals("up_fallback_key", reloaded.resolveEffectiveApiKey("up_fallback_key"))
     }
 
     @Test

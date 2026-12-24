@@ -30,6 +30,7 @@ class OnDeviceSpeechRecognizerManager(context: Context) {
     fun startListening(
         direction: TranslationDirection,
         isOnline: Boolean,
+        preferOffline: Boolean = true,
         onAmplitudeChanged: (normalizedLevel: Float, speechDetected: Boolean) -> Unit,
         onPartialText: (String) -> Unit,
         onResult: (String) -> Unit,
@@ -119,7 +120,7 @@ class OnDeviceSpeechRecognizerManager(context: Context) {
                         finishWithResult(lastPartialText)
                         return
                     }
-                    finishWithError(mapRecognizerError(error, isOnline, direction))
+                    finishWithError(mapRecognizerError(error, isOnline, preferOffline, direction))
                 }
 
                 override fun onResults(results: Bundle?) {
@@ -161,7 +162,7 @@ class OnDeviceSpeechRecognizerManager(context: Context) {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, direction.speechLocaleTag)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, direction.speechLocaleTag)
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_LENGTH_MS)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_LENGTH_MS)
@@ -264,6 +265,7 @@ class OnDeviceSpeechRecognizerManager(context: Context) {
     private fun mapRecognizerError(
         errorCode: Int,
         isOnline: Boolean,
+        preferOffline: Boolean,
         direction: TranslationDirection
     ): TranslationException {
         val langName = direction.sourceKoreanName
@@ -277,14 +279,14 @@ class OnDeviceSpeechRecognizerManager(context: Context) {
             SpeechRecognizer.ERROR_NETWORK,
             SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
             SpeechRecognizer.ERROR_SERVER,
-            ERROR_SERVER_DISCONNECTED -> if (!isOnline) {
+            ERROR_SERVER_DISCONNECTED -> if (!isOnline || preferOffline) {
                 TranslationException(
                     message = "오프라인 ${langName} 음성팩을 사용할 수 없습니다. 기기 음성 설정에서 오프라인 음성팩을 다운로드하거나 텍스트 직접 입력·회화집을 이용해 주세요.",
                     kind = TranslationErrorKind.STT_VOICE_PACK_MISSING
                 )
             } else {
                 TranslationException(
-                    message = "음성 인식 서버 연결에 실패했습니다. 잠시 후 다시 시도하거나 텍스트 직접 입력을 이용해 주세요.",
+                    message = "음성 인식 서버 연결에 실패했습니다. 잠시 후 다시 시도하거나 오프라인 모드·텍스트 직접 입력을 이용해 주세요.",
                     kind = TranslationErrorKind.NETWORK_IO
                 )
             }

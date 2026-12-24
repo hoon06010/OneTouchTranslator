@@ -16,25 +16,30 @@ import org.junit.Test
 class HybridModeRouterTest {
 
     @Test
-    fun autoMode_onlineWithApiKey_usesGeminiWithoutFallback() {
+    fun autoMode_onlineWithApiKey_usesSolarCloudSttWithFallback() {
         val decision = HybridModeRouter.decideVoicePipeline(
             mode = TranslationMode.AUTO,
             isOnline = true,
             hasApiKey = true
         )
-        assertEquals(VoicePipeline.GEMINI_AUDIO_1HOP, decision.pipeline)
+        assertEquals(VoicePipeline.SOLAR_CLOUD_STT, decision.pipeline)
+        assertEquals(TranslationEngine.SOLAR, decision.primaryEngine)
+        assertFalse(decision.preferOfflineStt)
+        assertTrue(decision.allowOnDeviceFallback)
         assertFalse(decision.isAutoFallback)
         assertEquals(FallbackReason.NONE, decision.reason)
     }
 
     @Test
-    fun autoMode_offline_fallsBackToOnDevice() {
+    fun autoMode_offline_fallsBackToOnDeviceWithOfflineStt() {
         val decision = HybridModeRouter.decideVoicePipeline(
             mode = TranslationMode.AUTO,
             isOnline = false,
             hasApiKey = true
         )
         assertEquals(VoicePipeline.ON_DEVICE_STT_MLKIT, decision.pipeline)
+        assertEquals(TranslationEngine.ON_DEVICE, decision.primaryEngine)
+        assertTrue(decision.preferOfflineStt)
         assertTrue(decision.isAutoFallback)
         assertEquals(FallbackReason.OFFLINE, decision.reason)
     }
@@ -47,38 +52,43 @@ class HybridModeRouterTest {
             hasApiKey = false
         )
         assertEquals(VoicePipeline.ON_DEVICE_STT_MLKIT, decision.pipeline)
+        assertEquals(TranslationEngine.ON_DEVICE, decision.primaryEngine)
+        assertFalse(decision.preferOfflineStt)
         assertTrue(decision.isAutoFallback)
         assertEquals(FallbackReason.MISSING_API_KEY, decision.reason)
     }
 
     @Test
-    fun onlineOnlyMode_alwaysRoutesToGemini() {
+    fun onlineOnlyMode_alwaysRoutesToSolarWithoutAutoFallback() {
         val offlineDecision = HybridModeRouter.decideVoicePipeline(
-            mode = TranslationMode.ONLINE_GEMINI,
+            mode = TranslationMode.ONLINE_SOLAR,
             isOnline = false,
             hasApiKey = false
         )
-        assertEquals(VoicePipeline.GEMINI_AUDIO_1HOP, offlineDecision.pipeline)
+        assertEquals(VoicePipeline.SOLAR_CLOUD_STT, offlineDecision.pipeline)
+        assertTrue(offlineDecision.preferOfflineStt)
+        assertFalse(offlineDecision.allowOnDeviceFallback)
         assertFalse(offlineDecision.isAutoFallback)
         assertEquals(FallbackReason.NONE, offlineDecision.reason)
 
         val textDecision = HybridModeRouter.decideTextPipeline(
-            mode = TranslationMode.ONLINE_GEMINI,
+            mode = TranslationMode.ONLINE_SOLAR,
             isOnline = false,
             hasApiKey = false
         )
-        assertEquals(TranslationEngine.GEMINI, textDecision.primaryEngine)
+        assertEquals(TranslationEngine.SOLAR, textDecision.primaryEngine)
         assertFalse(textDecision.allowOnDeviceFallback)
     }
 
     @Test
-    fun offlineOnlyMode_alwaysRoutesToOnDevice() {
+    fun offlineOnlyMode_alwaysRoutesToOnDeviceWithOfflineStt() {
         val onlineDecision = HybridModeRouter.decideVoicePipeline(
             mode = TranslationMode.OFFLINE_ON_DEVICE,
             isOnline = true,
             hasApiKey = true
         )
         assertEquals(VoicePipeline.ON_DEVICE_STT_MLKIT, onlineDecision.pipeline)
+        assertTrue(onlineDecision.preferOfflineStt)
         assertFalse(onlineDecision.isAutoFallback)
 
         val textDecision = HybridModeRouter.decideTextPipeline(
@@ -91,13 +101,13 @@ class HybridModeRouterTest {
     }
 
     @Test
-    fun textRouting_autoMode_allowsOnDeviceFallbackOnlyWhenStartingWithGemini() {
+    fun textRouting_autoMode_allowsOnDeviceFallbackOnlyWhenStartingWithSolar() {
         val onlineWithKey = HybridModeRouter.decideTextPipeline(
             mode = TranslationMode.AUTO,
             isOnline = true,
             hasApiKey = true
         )
-        assertEquals(TranslationEngine.GEMINI, onlineWithKey.primaryEngine)
+        assertEquals(TranslationEngine.SOLAR, onlineWithKey.primaryEngine)
         assertTrue(onlineWithKey.allowOnDeviceFallback)
 
         val offline = HybridModeRouter.decideTextPipeline(
@@ -119,51 +129,53 @@ class HybridModeRouterTest {
         assertTrue(HybridModeRouter.shouldFallbackTextToOnDevice(TranslationMode.AUTO, TranslationErrorKind.MISSING_API_KEY))
         assertFalse(HybridModeRouter.shouldFallbackTextToOnDevice(TranslationMode.AUTO, TranslationErrorKind.EMPTY_TRANSCRIPTION))
         assertFalse(HybridModeRouter.shouldFallbackTextToOnDevice(TranslationMode.AUTO, TranslationErrorKind.MODEL_NOT_DOWNLOADED))
-        assertFalse(HybridModeRouter.shouldFallbackTextToOnDevice(TranslationMode.ONLINE_GEMINI, TranslationErrorKind.TIMEOUT))
+        assertFalse(HybridModeRouter.shouldFallbackTextToOnDevice(TranslationMode.ONLINE_SOLAR, TranslationErrorKind.TIMEOUT))
         assertFalse(HybridModeRouter.shouldFallbackTextToOnDevice(TranslationMode.OFFLINE_ON_DEVICE, TranslationErrorKind.OFFLINE))
     }
 
     @Test
-    fun buildAudioFailureAdvice_preservesSavedAudioAndOffersAlternatives() {
-        val timeoutAdvice = HybridModeRouter.buildAudioFailureAdvice(
+    fun buildCloudFailureAdvice_preservesRecognizedTextAndFlagsMissingModel() {
+        val timeoutAdvice = HybridModeRouter.buildCloudFailureAdvice(
             mode = TranslationMode.AUTO,
             errorKind = TranslationErrorKind.TIMEOUT,
-            hasSavedAudioFile = true
+            hasRecognizedText = true,
+            fallbackModelMissing = true
         )
-        assertTrue(timeoutAdvice.canRetrySavedAudio)
+        assertTrue(timeoutAdvice.canRetryRecognizedText)
         assertTrue(timeoutAdvice.offerOnDeviceVoiceRetry)
         assertTrue(timeoutAdvice.offerDirectTextInput)
+        assertTrue(timeoutAdvice.offerModelDownloadSettings)
         assertFalse(timeoutAdvice.offerApiKeySettings)
         assertNotNull(timeoutAdvice.bannerHint)
 
-        val authAdvice = HybridModeRouter.buildAudioFailureAdvice(
+        val authAdvice = HybridModeRouter.buildCloudFailureAdvice(
             mode = TranslationMode.AUTO,
             errorKind = TranslationErrorKind.AUTH_ERROR,
-            hasSavedAudioFile = false
+            hasRecognizedText = false
         )
-        assertFalse(authAdvice.canRetrySavedAudio)
+        assertFalse(authAdvice.canRetryRecognizedText)
         assertTrue(authAdvice.offerApiKeySettings)
         assertTrue(authAdvice.offerOnDeviceVoiceRetry)
         assertTrue(authAdvice.offerDirectTextInput)
         assertNotNull(authAdvice.bannerHint)
 
-        val noFileEmptyAdvice = HybridModeRouter.buildAudioFailureAdvice(
-            mode = TranslationMode.ONLINE_GEMINI,
+        val noTextAdvice = HybridModeRouter.buildCloudFailureAdvice(
+            mode = TranslationMode.ONLINE_SOLAR,
             errorKind = TranslationErrorKind.EMPTY_TRANSCRIPTION,
-            hasSavedAudioFile = false
+            hasRecognizedText = false
         )
-        assertFalse(noFileEmptyAdvice.canRetrySavedAudio)
-        assertNull(noFileEmptyAdvice.bannerHint)
+        assertFalse(noTextAdvice.canRetryRecognizedText)
+        assertNull(noTextAdvice.bannerHint)
     }
 
     @Test
-    fun apiKeyResolutionAndMasking_prefersCustomAndMasksSafely() {
-        assertEquals("custom-key-1234", HybridModeRouter.resolveEffectiveApiKey("  custom-key-1234  ", "build-key"))
-        assertEquals("build-key", HybridModeRouter.resolveEffectiveApiKey("   ", "build-key"))
+    fun apiKeyResolutionAndMasking_prefersCustomAndMasksUpstageKeys() {
+        assertEquals("up_custom_1234", HybridModeRouter.resolveEffectiveApiKey("  up_custom_1234  ", "up_build"))
+        assertEquals("up_build", HybridModeRouter.resolveEffectiveApiKey("   ", "up_build"))
         assertEquals("", HybridModeRouter.resolveEffectiveApiKey("", "  "))
 
         assertEquals("미설정", HybridModeRouter.maskApiKey(""))
         assertEquals("••••••••", HybridModeRouter.maskApiKey("short"))
-        assertEquals("AIza••••••••7890", HybridModeRouter.maskApiKey("AIzaSyABCDEF1234567890"))
+        assertEquals("up_A••••••••7890", HybridModeRouter.maskApiKey("up_ABCDEF1234567890"))
     }
 }

@@ -1,6 +1,7 @@
 package com.onetouch.translator.network
 
 import com.onetouch.translator.BuildConfig
+import com.onetouch.translator.model.SolarModel
 import com.onetouch.translator.model.TranslationDirection
 import com.onetouch.translator.model.TranslationErrorKind
 import kotlinx.coroutines.Dispatchers
@@ -18,13 +19,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import java.io.File
 import java.io.IOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
-import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -43,12 +42,14 @@ class TranslationException(
 ) : Exception(message, cause)
 
 /**
- * Direct REST client for Gemini 2.5 Flash supporting bidirectional 1-Hop audio translation
- * and direct text translation with structured error classification.
+ * OpenAI-compatible REST client for Upstage Solar (`/v1/chat/completions`) using
+ * `reasoning_effort = "none"` for low-latency travel translation and strict `json_schema`
+ * structured outputs for reliable parsing.
  */
-class GeminiTranslatorClient(
+class UpstageSolarTranslatorClient(
     private val httpClient: OkHttpClient = defaultHttpClient(),
-    private val apiKeyProvider: () -> String = { BuildConfig.GEMINI_API_KEY }
+    private val apiKeyProvider: () -> String = { BuildConfig.UPSTAGE_API_KEY },
+    private val modelProvider: () -> SolarModel = { SolarModel.SOLAR_PRO_4 }
 ) {
     @OptIn(ExperimentalSerializationApi::class)
     private val json = Json {
@@ -56,65 +57,6 @@ class GeminiTranslatorClient(
         isLenient = true
         encodeDefaults = true
         explicitNulls = false
-    }
-
-    suspend fun translateAudio(
-        audioFile: File,
-        direction: TranslationDirection = TranslationDirection.KO_TO_VI
-    ): TranslationResult = withContext(Dispatchers.IO) {
-        val apiKey = requireApiKey()
-
-        if (!audioFile.exists() || audioFile.length() == 0L) {
-            throw TranslationException(
-                message = "전송할 녹음 파일을 찾을 수 없습니다. 다시 녹음해 주세요.",
-                kind = TranslationErrorKind.EMPTY_TRANSCRIPTION
-            )
-        }
-
-        val base64Audio = try {
-            Base64.getEncoder().encodeToString(audioFile.readBytes())
-        } catch (e: IOException) {
-            throw TranslationException(
-                message = "녹음 파일을 읽지 못했습니다. 다시 녹음해 주세요.",
-                kind = TranslationErrorKind.NETWORK_IO,
-                cause = e
-            )
-        }
-
-        val userInstruction = when (direction) {
-            TranslationDirection.KO_TO_VI ->
-                "입력된 한국어 음성을 받아적고(ko) 자연스러운 베트남어 구어체로 번역(vi)해 JSON으로 응답해."
-            TranslationDirection.VI_TO_KO ->
-                "입력된 베트남어 음성을 받아적고(vi) 자연스러운 한국어로 번역(ko)해 JSON으로 응답해."
-        }
-
-        val payload = GeminiRequest(
-            systemInstruction = GeminiContent(
-                parts = listOf(GeminiPart(text = systemPromptFor(direction)))
-            ),
-            contents = listOf(
-                GeminiContent(
-                    role = "user",
-                    parts = listOf(
-                        GeminiPart(
-                            inlineData = GeminiInlineData(
-                                mimeType = AUDIO_MIME_TYPE,
-                                data = base64Audio
-                            )
-                        ),
-                        GeminiPart(text = userInstruction)
-                    )
-                )
-            ),
-            generationConfig = GeminiGenerationConfig(
-                responseMimeType = "application/json",
-                temperature = 0.2,
-                thinkingConfig = GeminiThinkingConfig(thinkingBudget = 0)
-            )
-        )
-
-        val responseText = sendGeminiRequest(apiKey, payload)
-        parseTranslationResponse(responseText)
     }
 
     suspend fun translateText(
@@ -130,55 +72,56 @@ class GeminiTranslatorClient(
             )
         }
 
+        val payloadJson = buildChatRequestPayload(
+            inputText = cleaned,
+            direction = direction,
+            model = modelProvider()
+        )
+        val request = Request.Builder()
+            .url(UPSTAGE_CHAT_ENDPOINT)
+            .addHeader("Authorization", "Bearer $apiKey")
+            .addHeader("Content-Type", "application/json; charset=utf-8")
+            .post(payloadJson.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        val responseText = executeCall(httpClient.newCall(request))
+        parseTranslationResponse(responseText)
+    }
+
+    internal fun buildChatRequestPayload(
+        inputText: String,
+        direction: TranslationDirection,
+        model: SolarModel = modelProvider()
+    ): String {
         val userInstruction = when (direction) {
             TranslationDirection.KO_TO_VI ->
-                "다음 한국어 문장을 원문(ko)으로 유지하고 자연스러운 베트남어 구어체로 번역(vi)해 JSON으로 응답해:\n$cleaned"
+                "다음 한국어 문장을 원문(ko)으로 유지하고 현지인이 바로 이해할 수 있는 자연스러운 베트남어 구어체로 번역(vi)해:\n$inputText"
             TranslationDirection.VI_TO_KO ->
-                "다음 베트남어 문장을 원문(vi)으로 유지하고 자연스러운 한국어로 번역(ko)해 JSON으로 응답해:\n$cleaned"
+                "다음 베트남어 문장을 원문(vi)으로 유지하고 한국인 여행객이 즉시 이해할 수 있는 자연스러운 한국어로 번역(ko)해:\n$inputText"
         }
 
-        val payload = GeminiRequest(
-            systemInstruction = GeminiContent(
-                parts = listOf(GeminiPart(text = systemPromptFor(direction)))
+        val request = SolarChatRequest(
+            model = model.modelId,
+            messages = listOf(
+                SolarMessage(role = "system", content = systemPromptFor(direction)),
+                SolarMessage(role = "user", content = userInstruction)
             ),
-            contents = listOf(
-                GeminiContent(
-                    role = "user",
-                    parts = listOf(GeminiPart(text = userInstruction))
-                )
-            ),
-            generationConfig = GeminiGenerationConfig(
-                responseMimeType = "application/json",
-                temperature = 0.2,
-                thinkingConfig = GeminiThinkingConfig(thinkingBudget = 0)
-            )
+            temperature = 0.2,
+            reasoningEffort = "none",
+            responseFormat = translationJsonSchemaFormat()
         )
-
-        val responseText = sendGeminiRequest(apiKey, payload)
-        parseTranslationResponse(responseText)
+        return json.encodeToString(request)
     }
 
     private fun requireApiKey(): String {
         val apiKey = apiKeyProvider().trim()
         if (apiKey.isBlank()) {
             throw TranslationException(
-                message = "GEMINI_API_KEY가 설정되지 않았습니다. 우측 하단 '설정'에서 API 키를 입력하거나 온디바이스 모드를 사용해 주세요.",
+                message = "UPSTAGE_API_KEY가 설정되지 않았습니다. 하단 '설정'에서 Upstage API 키를 입력하거나 온디바이스 모드를 사용해 주세요.",
                 kind = TranslationErrorKind.MISSING_API_KEY
             )
         }
         return apiKey
-    }
-
-    private suspend fun sendGeminiRequest(apiKey: String, payload: GeminiRequest): String {
-        val requestBody = json.encodeToString(payload).toRequestBody(JSON_MEDIA_TYPE)
-        val request = Request.Builder()
-            .url(GEMINI_ENDPOINT)
-            .addHeader("x-goog-api-key", apiKey)
-            .addHeader("Content-Type", "application/json; charset=utf-8")
-            .post(requestBody)
-            .build()
-
-        return executeCall(httpClient.newCall(request))
     }
 
     private suspend fun executeCall(call: Call): String = suspendCancellableCoroutine { cont ->
@@ -235,28 +178,37 @@ class GeminiTranslatorClient(
     }
 
     internal fun parseTranslationResponse(rawBody: String): TranslationResult {
-        val geminiResponse = try {
-            json.decodeFromString<GeminiResponse>(rawBody)
+        val chatResponse = try {
+            json.decodeFromString<SolarChatResponse>(rawBody)
         } catch (e: Exception) {
             throw TranslationException(
-                message = "번역 응답 형식을 해석하지 못했습니다. '재전송'을 눌러 주세요.",
+                message = "Upstage Solar 응답 형식을 해석하지 못했습니다. '재전송'을 눌러 주세요.",
                 kind = TranslationErrorKind.PARSE_ERROR,
                 cause = e
             )
         }
 
-        val textPart = geminiResponse.candidates
-            ?.firstOrNull()
-            ?.content
-            ?.parts
-            ?.firstOrNull { part -> part.thought != true && !part.text.isNullOrBlank() }
-            ?.text
+        val firstChoice = chatResponse.choices?.firstOrNull()
             ?: throw TranslationException(
-                message = "번역 결과를 받지 못했습니다. '재전송'을 눌러 다시 시도해 주세요.",
+                message = "Upstage Solar 번역 결과를 받지 못했습니다. '재전송'을 눌러 다시 시도해 주세요.",
                 kind = TranslationErrorKind.EMPTY_TRANSCRIPTION
             )
 
-        val cleanedJson = stripCodeFences(textPart)
+        if (firstChoice.finishReason.equals("length", ignoreCase = true)) {
+            throw TranslationException(
+                message = "번역 응답이 길이 제한으로 잘렸습니다. 문장을 짧게 나누어 다시 시도해 주세요.",
+                kind = TranslationErrorKind.PARSE_ERROR
+            )
+        }
+
+        val contentText = firstChoice.message?.content
+            ?.takeIf { it.isNotBlank() }
+            ?: throw TranslationException(
+                message = "번역 결과가 비어 있습니다. '재전송'을 눌러 다시 시도해 주세요.",
+                kind = TranslationErrorKind.EMPTY_TRANSCRIPTION
+            )
+
+        val cleanedJson = stripCodeFences(contentText)
         val result = try {
             json.decodeFromString<TranslationResult>(cleanedJson)
         } catch (e: Exception) {
@@ -269,7 +221,7 @@ class GeminiTranslatorClient(
 
         if (result.ko.isBlank() && result.vi.isBlank()) {
             throw TranslationException(
-                message = "음성을 인식하지 못했습니다. 다시 말씀해 주세요.",
+                message = "번역할 내용을 인식하지 못했습니다. 다시 말씀하거나 입력해 주세요.",
                 kind = TranslationErrorKind.EMPTY_TRANSCRIPTION
             )
         }
@@ -295,13 +247,13 @@ class GeminiTranslatorClient(
 
     internal fun mapHttpError(statusCode: Int): Pair<TranslationErrorKind, String> = when (statusCode) {
         400 -> TranslationErrorKind.BAD_REQUEST to
-            "요청 형식 오류(400)가 발생했습니다. API 키와 설정을 확인한 뒤 '재전송'을 눌러 주세요."
+            "요청 형식 오류(400)가 발생했습니다. 모델 설정과 API 키를 확인한 뒤 '재전송'을 눌러 주세요."
         401, 403 -> TranslationErrorKind.AUTH_ERROR to
-            "API 키 인증에 실패했습니다($statusCode). 설정에서 GEMINI_API_KEY를 확인해 주세요."
+            "Upstage API 키 인증에 실패했습니다($statusCode). 설정에서 UPSTAGE_API_KEY를 확인해 주세요."
         429 -> TranslationErrorKind.RATE_LIMITED to
-            "Gemini 요청 한도를 초과했습니다(429). 잠시 후 재전송하거나 온디바이스 모드를 이용해 주세요."
+            "Upstage Solar 요청 한도를 초과했습니다(429). 잠시 후 재전송하거나 온디바이스 모드를 이용해 주세요."
         in 500..599 -> TranslationErrorKind.SERVER_ERROR to
-            "번역 서버 일시 오류($statusCode)입니다. 잠시 후 재전송하거나 온디바이스 모드를 이용해 주세요."
+            "Upstage Solar 서버 일시 오류($statusCode)입니다. 잠시 후 재전송하거나 온디바이스 모드를 이용해 주세요."
         else -> TranslationErrorKind.SERVER_ERROR to
             "번역 요청에 실패했습니다(HTTP $statusCode). '재전송'을 눌러 주세요."
     }
@@ -319,68 +271,100 @@ class GeminiTranslatorClient(
 
     private fun systemPromptFor(direction: TranslationDirection): String = when (direction) {
         TranslationDirection.KO_TO_VI ->
-            "너는 베트남 현지 여행 통역사야. 입력된 한국어 음성 또는 텍스트를 정확히 기록하고(ko), " +
+            "너는 베트남 현지 여행 통역사야. 입력된 한국어 문장을 원문(ko)으로 정확히 유지하고, " +
                 "식당·택시·쇼핑·호텔 등 여행 상황에서 현지인이 바로 이해할 수 있는 자연스러운 " +
-                "베트남어 구어체(vi)로 번역해. 반드시 {\"ko\": \"...\", \"vi\": \"...\"} JSON 형식으로만 응답해."
+                "베트남어 구어체(vi)로 번역해. 반드시 지정된 JSON 스키마로만 응답해."
         TranslationDirection.VI_TO_KO ->
-            "너는 베트남 현지 여행 통역사야. 입력된 베트남어 음성 또는 텍스트를 정확히 기록하고(vi), " +
+            "너는 베트남 현지 여행 통역사야. 입력된 베트남어 문장을 원문(vi)으로 정확히 유지하고, " +
                 "한국인 여행객이 즉시 이해할 수 있는 자연스러운 한국어(ko)로 번역해. " +
-                "반드시 {\"ko\": \"...\", \"vi\": \"...\"} JSON 형식으로만 응답해."
+                "반드시 지정된 JSON 스키마로만 응답해."
     }
 
-    @Serializable
-    private data class GeminiRequest(
-        @SerialName("systemInstruction") val systemInstruction: GeminiContent,
-        @SerialName("contents") val contents: List<GeminiContent>,
-        @SerialName("generationConfig") val generationConfig: GeminiGenerationConfig
+    private fun translationJsonSchemaFormat(): SolarResponseFormat = SolarResponseFormat(
+        type = "json_schema",
+        jsonSchema = SolarJsonSchemaWrapper(
+            name = "translation_result",
+            strict = true,
+            schema = SolarObjectSchema(
+                type = "object",
+                properties = SolarTranslationProperties(
+                    ko = SolarStringProperty(
+                        type = "string",
+                        description = "Korean source or translated sentence"
+                    ),
+                    vi = SolarStringProperty(
+                        type = "string",
+                        description = "Natural spoken Vietnamese source or translated sentence"
+                    )
+                ),
+                required = listOf("ko", "vi"),
+                additionalProperties = false
+            )
+        )
     )
 
     @Serializable
-    private data class GeminiContent(
-        @SerialName("role") val role: String? = null,
-        @SerialName("parts") val parts: List<GeminiPart>
-    )
-
-    @Serializable
-    private data class GeminiPart(
-        @SerialName("text") val text: String? = null,
-        @SerialName("inlineData") val inlineData: GeminiInlineData? = null,
-        @SerialName("thought") val thought: Boolean? = null
-    )
-
-    @Serializable
-    private data class GeminiInlineData(
-        @SerialName("mimeType") val mimeType: String,
-        @SerialName("data") val data: String
-    )
-
-    @Serializable
-    private data class GeminiGenerationConfig(
-        @SerialName("responseMimeType") val responseMimeType: String,
+    private data class SolarChatRequest(
+        @SerialName("model") val model: String,
+        @SerialName("messages") val messages: List<SolarMessage>,
         @SerialName("temperature") val temperature: Double,
-        @SerialName("thinkingConfig") val thinkingConfig: GeminiThinkingConfig
+        @SerialName("reasoning_effort") val reasoningEffort: String,
+        @SerialName("response_format") val responseFormat: SolarResponseFormat
     )
 
     @Serializable
-    private data class GeminiThinkingConfig(
-        @SerialName("thinkingBudget") val thinkingBudget: Int
+    private data class SolarMessage(
+        @SerialName("role") val role: String,
+        @SerialName("content") val content: String? = null,
+        @SerialName("reasoning") val reasoning: String? = null
     )
 
     @Serializable
-    private data class GeminiResponse(
-        @SerialName("candidates") val candidates: List<GeminiCandidate>? = null
+    private data class SolarResponseFormat(
+        @SerialName("type") val type: String,
+        @SerialName("json_schema") val jsonSchema: SolarJsonSchemaWrapper
     )
 
     @Serializable
-    private data class GeminiCandidate(
-        @SerialName("content") val content: GeminiContent? = null
+    private data class SolarJsonSchemaWrapper(
+        @SerialName("name") val name: String,
+        @SerialName("strict") val strict: Boolean,
+        @SerialName("schema") val schema: SolarObjectSchema
+    )
+
+    @Serializable
+    private data class SolarObjectSchema(
+        @SerialName("type") val type: String,
+        @SerialName("properties") val properties: SolarTranslationProperties,
+        @SerialName("required") val required: List<String>,
+        @SerialName("additionalProperties") val additionalProperties: Boolean
+    )
+
+    @Serializable
+    private data class SolarTranslationProperties(
+        @SerialName("ko") val ko: SolarStringProperty,
+        @SerialName("vi") val vi: SolarStringProperty
+    )
+
+    @Serializable
+    private data class SolarStringProperty(
+        @SerialName("type") val type: String,
+        @SerialName("description") val description: String
+    )
+
+    @Serializable
+    private data class SolarChatResponse(
+        @SerialName("choices") val choices: List<SolarChoice>? = null
+    )
+
+    @Serializable
+    private data class SolarChoice(
+        @SerialName("message") val message: SolarMessage? = null,
+        @SerialName("finish_reason") val finishReason: String? = null
     )
 
     companion object {
-        private const val GEMINI_ENDPOINT =
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
-        private const val AUDIO_MIME_TYPE = "audio/mp4"
-
+        internal const val UPSTAGE_CHAT_ENDPOINT = "https://api.upstage.ai/v1/chat/completions"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         internal const val CONNECT_TIMEOUT_SEC = 10L

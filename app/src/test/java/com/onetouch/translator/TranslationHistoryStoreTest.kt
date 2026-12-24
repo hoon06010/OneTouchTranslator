@@ -15,9 +15,9 @@ class TranslationHistoryStoreTest {
         val storage = InMemoryKeyValueStorage()
         val store = TranslationHistoryStore(storage)
 
-        store.add("안녕하세요", "Xin chào.", TranslationDirection.KO_TO_VI, TranslationEngine.GEMINI, timestampMillis = 100L, id = "1")
+        store.add("안녕하세요", "Xin chào.", TranslationDirection.KO_TO_VI, TranslationEngine.SOLAR, timestampMillis = 100L, id = "1")
         store.add("감사합니다", "Cảm ơn.", TranslationDirection.KO_TO_VI, TranslationEngine.ON_DEVICE, timestampMillis = 300L, id = "2")
-        store.add("Bao nhiêu tiền?", "얼마예요?", TranslationDirection.VI_TO_KO, TranslationEngine.GEMINI, timestampMillis = 200L, id = "3")
+        store.add("Bao nhiêu tiền?", "얼마예요?", TranslationDirection.VI_TO_KO, TranslationEngine.SOLAR, timestampMillis = 200L, id = "3")
 
         val reloaded = TranslationHistoryStore(storage)
         val entries = reloaded.entries.value
@@ -54,7 +54,7 @@ class TranslationHistoryStoreTest {
         val storage = InMemoryKeyValueStorage()
         val store = TranslationHistoryStore(storage)
 
-        store.add("물 주세요", "Cho tôi nước.", TranslationDirection.KO_TO_VI, TranslationEngine.GEMINI, timestampMillis = 100L, id = "old")
+        store.add("물 주세요", "Cho tôi nước.", TranslationDirection.KO_TO_VI, TranslationEngine.SOLAR, timestampMillis = 100L, id = "old")
         store.add("택시 불러주세요", "Gọi taxi giúp tôi.", TranslationDirection.KO_TO_VI, TranslationEngine.PHRASEBOOK, timestampMillis = 200L, id = "mid")
         store.add("물 주세요", "Cho tôi nước.", TranslationDirection.KO_TO_VI, TranslationEngine.ON_DEVICE, timestampMillis = 500L, id = "new")
 
@@ -70,8 +70,8 @@ class TranslationHistoryStoreTest {
         val storage = InMemoryKeyValueStorage()
         val store = TranslationHistoryStore(storage)
 
-        store.add("A", "AA", TranslationDirection.KO_TO_VI, TranslationEngine.GEMINI, timestampMillis = 1L, id = "a")
-        store.add("B", "BB", TranslationDirection.KO_TO_VI, TranslationEngine.GEMINI, timestampMillis = 2L, id = "b")
+        store.add("A", "AA", TranslationDirection.KO_TO_VI, TranslationEngine.SOLAR, timestampMillis = 1L, id = "a")
+        store.add("B", "BB", TranslationDirection.KO_TO_VI, TranslationEngine.SOLAR, timestampMillis = 2L, id = "b")
 
         store.deleteById("a")
         assertEquals(listOf("b"), store.entries.value.map { it.id })
