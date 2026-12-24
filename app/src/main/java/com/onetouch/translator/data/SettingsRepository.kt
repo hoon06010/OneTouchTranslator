@@ -1,0 +1,100 @@
+package com.onetouch.translator.data
+
+import com.onetouch.translator.BuildConfig
+import com.onetouch.translator.model.HybridModeRouter
+import com.onetouch.translator.model.TranslationDirection
+import com.onetouch.translator.model.TranslationMode
+import com.onetouch.translator.model.TtsSpeechRate
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class AppSettings(
+    val customApiKey: String = "",
+    val translationMode: TranslationMode = TranslationMode.AUTO,
+    val direction: TranslationDirection = TranslationDirection.KO_TO_VI,
+    val autoRecordOnLaunch: Boolean = true,
+    val ttsSpeechRate: TtsSpeechRate = TtsSpeechRate.NORMAL
+)
+
+/**
+ * Persists user settings (API key, hybrid mode, direction, auto-record, TTS rate).
+ */
+class SettingsRepository(
+    private val storage: KeyValueStorage
+) {
+    private val _settings = MutableStateFlow(loadInitial())
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    private fun loadInitial(): AppSettings {
+        val customApiKey = storage.getString(KEY_CUSTOM_API_KEY, "").orEmpty().trim()
+        val modeName = storage.getString(KEY_TRANSLATION_MODE, TranslationMode.AUTO.name)
+        val directionName = storage.getString(KEY_DIRECTION, TranslationDirection.KO_TO_VI.name)
+        val autoRecord = storage.getBoolean(KEY_AUTO_RECORD_ON_LAUNCH, true)
+        val rateName = storage.getString(KEY_TTS_SPEECH_RATE, TtsSpeechRate.NORMAL.name)
+
+        return AppSettings(
+            customApiKey = customApiKey,
+            translationMode = TranslationMode.entries.firstOrNull { it.name == modeName }
+                ?: TranslationMode.AUTO,
+            direction = TranslationDirection.entries.firstOrNull { it.name == directionName }
+                ?: TranslationDirection.KO_TO_VI,
+            autoRecordOnLaunch = autoRecord,
+            ttsSpeechRate = TtsSpeechRate.fromNameOrDefault(rateName)
+        )
+    }
+
+    fun setCustomApiKey(apiKey: String) {
+        val cleaned = apiKey.trim()
+        if (cleaned.isEmpty()) {
+            clearCustomApiKey()
+            return
+        }
+        storage.putString(KEY_CUSTOM_API_KEY, cleaned)
+        _settings.value = _settings.value.copy(customApiKey = cleaned)
+    }
+
+    fun clearCustomApiKey() {
+        storage.remove(KEY_CUSTOM_API_KEY)
+        _settings.value = _settings.value.copy(customApiKey = "")
+    }
+
+    fun setTranslationMode(mode: TranslationMode) {
+        storage.putString(KEY_TRANSLATION_MODE, mode.name)
+        _settings.value = _settings.value.copy(translationMode = mode)
+    }
+
+    fun setDirection(direction: TranslationDirection) {
+        storage.putString(KEY_DIRECTION, direction.name)
+        _settings.value = _settings.value.copy(direction = direction)
+    }
+
+    fun toggleDirection(): TranslationDirection {
+        val next = _settings.value.direction.flip()
+        setDirection(next)
+        return next
+    }
+
+    fun setAutoRecordOnLaunch(enabled: Boolean) {
+        storage.putBoolean(KEY_AUTO_RECORD_ON_LAUNCH, enabled)
+        _settings.value = _settings.value.copy(autoRecordOnLaunch = enabled)
+    }
+
+    fun setTtsSpeechRate(rate: TtsSpeechRate) {
+        storage.putString(KEY_TTS_SPEECH_RATE, rate.name)
+        _settings.value = _settings.value.copy(ttsSpeechRate = rate)
+    }
+
+    fun resolveEffectiveApiKey(buildConfigApiKey: String = BuildConfig.GEMINI_API_KEY): String {
+        return HybridModeRouter.resolveEffectiveApiKey(_settings.value.customApiKey, buildConfigApiKey)
+    }
+
+    companion object {
+        const val PREFS_NAME = "translator_settings"
+        private const val KEY_CUSTOM_API_KEY = "gemini_api_key"
+        private const val KEY_TRANSLATION_MODE = "translation_mode"
+        private const val KEY_DIRECTION = "translation_direction"
+        private const val KEY_AUTO_RECORD_ON_LAUNCH = "auto_record_on_launch"
+        private const val KEY_TTS_SPEECH_RATE = "tts_speech_rate"
+    }
+}

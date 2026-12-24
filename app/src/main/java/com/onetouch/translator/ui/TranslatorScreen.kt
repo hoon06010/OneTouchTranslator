@@ -41,36 +41,45 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.onetouch.translator.model.HybridModeRouter
+import com.onetouch.translator.model.TranslationDirection
+import com.onetouch.translator.model.TranslationEngine
+import com.onetouch.translator.model.TranslationMode
+import com.onetouch.translator.model.VoicePipeline
+import kotlinx.coroutines.delay
+import java.util.Locale
 import kotlin.math.sin
 
-private val BgDark = Color(0xFF0B0F17)
-private val SurfaceDark = Color(0xFF151C2C)
-private val SurfaceHighlight = Color(0xFF1E293B)
-private val AccentBlue = Color(0xFF38BDF8)
-private val AccentGreen = Color(0xFF22C55E)
-private val AccentAmber = Color(0xFFF59E0B)
-private val AccentRed = Color(0xFFEF4444)
-private val TextPrimary = Color(0xFFFFFFFF)
-private val TextSecondary = Color(0xFFCBD5E1)
-private val TextMuted = Color(0xFF94A3B8)
+internal val BgDark = Color(0xFF0B0F17)
+internal val SurfaceDark = Color(0xFF151C2C)
+internal val SurfaceHighlight = Color(0xFF1E293B)
+internal val AccentBlue = Color(0xFF38BDF8)
+internal val AccentGreen = Color(0xFF22C55E)
+internal val AccentAmber = Color(0xFFF59E0B)
+internal val AccentRed = Color(0xFFEF4444)
+internal val TextPrimary = Color(0xFFFFFFFF)
+internal val TextSecondary = Color(0xFFCBD5E1)
+internal val TextMuted = Color(0xFF94A3B8)
 
 private val OneTouchDarkColorScheme = darkColorScheme(
     primary = AccentBlue,
@@ -87,6 +96,14 @@ private val OneTouchDarkColorScheme = darkColorScheme(
     onSurfaceVariant = TextSecondary
 )
 
+private enum class ActiveSheet {
+    NONE,
+    TEXT_INPUT,
+    PHRASEBOOK,
+    HISTORY,
+    SETTINGS
+}
+
 @Composable
 fun OneTouchTranslatorTheme(content: @Composable () -> Unit) {
     MaterialTheme(
@@ -101,8 +118,18 @@ fun OneTouchTranslatorScreen(
     onRequestPermission: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val isWifi by viewModel.isWifi.collectAsStateWithLifecycle()
+    val modelState by viewModel.modelState.collectAsStateWithLifecycle()
+    val ttsReadiness by viewModel.ttsReadiness.collectAsStateWithLifecycle()
+    val historyEntries by viewModel.historyEntries.collectAsStateWithLifecycle()
     val isSpeaking by viewModel.isSpeaking.collectAsStateWithLifecycle()
+
     val hapticFeedback = LocalHapticFeedback.current
+    val context = LocalContext.current
+    var activeSheet by remember { mutableStateOf(ActiveSheet.NONE) }
+    val hasApiKey = remember(settings.customApiKey) { viewModel.hasEffectiveApiKey() }
 
     LaunchedEffect(viewModel) {
         viewModel.hapticEvents.collect {
@@ -110,57 +137,339 @@ fun OneTouchTranslatorScreen(
         }
     }
 
+    fun openSheet(sheet: ActiveSheet) {
+        viewModel.cancelListeningToIdle()
+        activeSheet = sheet
+    }
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = BgDark
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
         ) {
-            when (val state = uiState) {
-                is TranslatorUiState.Idle -> {
-                    IdleContent(
-                        onStartRecording = { viewModel.startNewRecording(forceRestart = true) }
-                    )
-                }
+            TopStatusAndDirectionBar(
+                isOnline = isOnline,
+                mode = settings.translationMode,
+                hasApiKey = hasApiKey,
+                direction = settings.direction,
+                onToggleDirection = viewModel::toggleDirection,
+                onOpenSettings = { openSheet(ActiveSheet.SETTINGS) }
+            )
 
-                is TranslatorUiState.Listening -> {
-                    ListeningContent(
-                        state = state,
-                        onStopRecording = viewModel::finishRecordingAndTranslate
-                    )
-                }
+            // Central canvas owns the full-screen tap gesture without interfering with top/bottom controls.
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when (val state = uiState) {
+                    is TranslatorUiState.Idle -> {
+                        IdleContent(
+                            direction = settings.direction,
+                            onStartRecording = { viewModel.startNewRecording(forceRestart = true) }
+                        )
+                    }
 
-                is TranslatorUiState.Translating -> {
-                    TranslatingContent()
-                }
+                    is TranslatorUiState.Listening -> {
+                        ListeningContent(
+                            state = state,
+                            direction = settings.direction,
+                            onStopRecording = viewModel::finishRecordingAndTranslate
+                        )
+                    }
 
-                is TranslatorUiState.Result -> {
-                    ResultContent(
-                        state = state,
-                        isSpeaking = isSpeaking,
-                        onReplayTts = viewModel::replayTts,
-                        onStartNewRecording = { viewModel.startNewRecording(forceRestart = true) }
-                    )
-                }
+                    is TranslatorUiState.Translating -> {
+                        TranslatingContent(
+                            state = state,
+                            direction = settings.direction
+                        )
+                    }
 
-                is TranslatorUiState.Error -> {
-                    ErrorContent(
-                        state = state,
-                        onRetry = viewModel::retryLastTranslation,
-                        onRecordAgain = { viewModel.startNewRecording(forceRestart = true) },
-                        onRequestPermission = onRequestPermission
-                    )
+                    is TranslatorUiState.Result -> {
+                        ResultContent(
+                            state = state,
+                            isSpeaking = isSpeaking,
+                            onReplayTts = viewModel::replayTts,
+                            onStartNewRecording = { viewModel.startNewRecording(forceRestart = true) }
+                        )
+                    }
+
+                    is TranslatorUiState.Error -> {
+                        ErrorContent(
+                            state = state,
+                            onRetry = viewModel::retryLastTranslation,
+                            onRecordAgain = { viewModel.startNewRecording(forceRestart = true) },
+                            onStartOnDeviceVoice = viewModel::startOnDeviceFallbackRecording,
+                            onOpenTextInput = { openSheet(ActiveSheet.TEXT_INPUT) },
+                            onOpenPhrasebook = { openSheet(ActiveSheet.PHRASEBOOK) },
+                            onOpenSettings = { openSheet(ActiveSheet.SETTINGS) },
+                            onOpenOfflineSpeechSettings = {
+                                SystemSettingsNavigator.openOfflineSpeechSettings(context)
+                            },
+                            onRequestPermission = onRequestPermission
+                        )
+                    }
                 }
             }
+
+            BottomQuickActionBar(
+                historyCount = historyEntries.size,
+                onOpenTextInput = { openSheet(ActiveSheet.TEXT_INPUT) },
+                onOpenPhrasebook = { openSheet(ActiveSheet.PHRASEBOOK) },
+                onOpenHistory = { openSheet(ActiveSheet.HISTORY) },
+                onOpenSettings = { openSheet(ActiveSheet.SETTINGS) }
+            )
+        }
+    }
+
+    when (activeSheet) {
+        ActiveSheet.NONE -> Unit
+
+        ActiveSheet.TEXT_INPUT -> {
+            TextInputBottomSheet(
+                direction = settings.direction,
+                mode = settings.translationMode,
+                isOnline = isOnline,
+                hasApiKey = hasApiKey,
+                onToggleDirection = viewModel::toggleDirection,
+                onTranslate = viewModel::translateDirectText,
+                onDismiss = { activeSheet = ActiveSheet.NONE }
+            )
+        }
+
+        ActiveSheet.PHRASEBOOK -> {
+            PhrasebookBottomSheet(
+                onSelectPhrase = viewModel::selectPhrase,
+                onDismiss = { activeSheet = ActiveSheet.NONE }
+            )
+        }
+
+        ActiveSheet.HISTORY -> {
+            HistoryBottomSheet(
+                entries = historyEntries,
+                onShowEntry = viewModel::showHistoryEntry,
+                onSpeakEntry = viewModel::speakHistoryEntry,
+                onDeleteEntry = viewModel::deleteHistoryEntry,
+                onClearAll = viewModel::clearHistory,
+                onDismiss = { activeSheet = ActiveSheet.NONE }
+            )
+        }
+
+        ActiveSheet.SETTINGS -> {
+            SettingsBottomSheet(
+                settings = settings,
+                isOnline = isOnline,
+                isWifi = isWifi,
+                modelState = modelState,
+                ttsReadiness = ttsReadiness,
+                onSaveApiKey = viewModel::saveApiKey,
+                onClearApiKey = viewModel::clearApiKey,
+                onSelectMode = viewModel::setTranslationMode,
+                onToggleAutoRecord = viewModel::setAutoRecordOnLaunch,
+                onSelectTtsRate = viewModel::setTtsSpeechRate,
+                onDownloadModels = viewModel::downloadOfflineModels,
+                onDeleteModels = viewModel::deleteOfflineModels,
+                onRefreshStatuses = viewModel::refreshExternalStatuses,
+                onDismiss = { activeSheet = ActiveSheet.NONE }
+            )
         }
     }
 }
 
 @Composable
-private fun IdleContent(onStartRecording: () -> Unit) {
+private fun TopStatusAndDirectionBar(
+    isOnline: Boolean,
+    mode: TranslationMode,
+    hasApiKey: Boolean,
+    direction: TranslationDirection,
+    onToggleDirection: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val activeDecision = remember(mode, isOnline, hasApiKey) {
+        HybridModeRouter.decideVoicePipeline(mode, isOnline, hasApiKey)
+    }
+    val engineLabel = when (mode) {
+        TranslationMode.AUTO ->
+            if (activeDecision.pipeline == VoicePipeline.GEMINI_AUDIO_1HOP) "자동 · Gemini" else "자동 · 온디바이스"
+        TranslationMode.ONLINE_GEMINI -> "Gemini 전용"
+        TranslationMode.OFFLINE_ON_DEVICE -> "온디바이스 전용"
+    }
+    val engineColor = when {
+        mode == TranslationMode.OFFLINE_ON_DEVICE -> AccentAmber
+        activeDecision.pipeline == VoicePipeline.GEMINI_AUDIO_1HOP -> AccentBlue
+        else -> AccentAmber
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(SurfaceDark)
+                    .border(
+                        width = 1.dp,
+                        color = (if (isOnline) AccentGreen else AccentAmber).copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(999.dp)
+                    )
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (isOnline) AccentGreen else AccentAmber)
+                )
+                Text(
+                    text = if (isOnline) "온라인" else "오프라인",
+                    color = if (isOnline) AccentGreen else AccentAmber,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(engineColor.copy(alpha = 0.14f))
+                    .border(1.dp, engineColor.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                    .clickable(onClick = onOpenSettings)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = engineLabel,
+                    color = engineColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(SurfaceDark)
+                .border(1.dp, SurfaceHighlight, RoundedCornerShape(999.dp))
+                .clickable(onClick = onToggleDirection)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(
+                text = "${direction.sourceFlag} ${direction.shortLabel} ${direction.targetFlag}",
+                color = TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Icon(
+                imageVector = SwapHorizVector,
+                contentDescription = "번역 방향 전환",
+                tint = AccentBlue,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun BottomQuickActionBar(
+    historyCount: Int,
+    onOpenTextInput: () -> Unit,
+    onOpenPhrasebook: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(SurfaceDark.copy(alpha = 0.92f))
+            .border(width = 1.dp, color = SurfaceHighlight, shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        QuickActionButton(
+            icon = KeyboardVector,
+            label = "직접 입력",
+            tint = AccentBlue,
+            onClick = onOpenTextInput,
+            modifier = Modifier.weight(1f)
+        )
+        QuickActionButton(
+            icon = BookVector,
+            label = "회화집",
+            tint = AccentGreen,
+            onClick = onOpenPhrasebook,
+            modifier = Modifier.weight(1f)
+        )
+        QuickActionButton(
+            icon = HistoryVector,
+            label = if (historyCount > 0) "기록 ($historyCount)" else "기록",
+            tint = TextSecondary,
+            onClick = onOpenHistory,
+            modifier = Modifier.weight(1f)
+        )
+        QuickActionButton(
+            icon = SettingsVector,
+            label = "설정",
+            tint = TextSecondary,
+            onClick = onOpenSettings,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun QuickActionButton(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(21.dp)
+        )
+        Text(
+            text = label,
+            color = TextSecondary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun IdleContent(
+    direction: TranslationDirection,
+    onStartRecording: () -> Unit
+) {
     val interactionSource = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
@@ -176,7 +485,7 @@ private fun IdleContent(onStartRecording: () -> Unit) {
     ) {
         Box(
             modifier = Modifier
-                .size(112.dp)
+                .size(116.dp)
                 .clip(CircleShape)
                 .background(SurfaceDark)
                 .border(2.dp, AccentBlue.copy(alpha = 0.45f), CircleShape),
@@ -193,8 +502,15 @@ private fun IdleContent(onStartRecording: () -> Unit) {
         Text(
             text = "화면을 탭하여 통역 시작",
             color = TextPrimary,
-            fontSize = 22.sp,
+            fontSize = 23.sp,
             fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = "${direction.sourceKoreanName}로 말씀하면 ${direction.targetKoreanName}로 번역됩니다",
+            color = TextMuted,
+            fontSize = 14.sp,
             textAlign = TextAlign.Center
         )
     }
@@ -203,6 +519,7 @@ private fun IdleContent(onStartRecording: () -> Unit) {
 @Composable
 private fun ListeningContent(
     state: TranslatorUiState.Listening,
+    direction: TranslationDirection,
     onStopRecording: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -244,7 +561,17 @@ private fun ListeningContent(
         label = "wavePhase"
     )
 
-    val accentColor = if (state.speechDetected) AccentGreen else AccentBlue
+    val accentColor = when {
+        state.speechDetected -> AccentGreen
+        state.activePipeline == VoicePipeline.ON_DEVICE_STT_MLKIT -> AccentAmber
+        else -> AccentBlue
+    }
+
+    val pipelineBadge = when (state.activePipeline) {
+        VoicePipeline.GEMINI_AUDIO_1HOP -> "Gemini 1-Hop 녹음"
+        VoicePipeline.ON_DEVICE_STT_MLKIT ->
+            if (state.isAutoFallback) "온디바이스 자동 폴백" else "온디바이스 음성인식"
+    }
 
     Column(
         modifier = Modifier
@@ -254,31 +581,48 @@ private fun ListeningContent(
                 indication = null,
                 onClick = onStopRecording
             )
-            .padding(horizontal = 24.dp, vertical = 32.dp),
+            .padding(horizontal = 24.dp, vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        StatusPill(
-            text = if (state.speechDetected) "음성 감지됨" else "듣는 중",
-            accentColor = accentColor
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StatusPill(
+                text = if (state.speechDetected) "음성 감지됨" else "${direction.sourceKoreanName} 듣는 중",
+                accentColor = accentColor
+            )
+            StatusPill(
+                text = formatElapsedSeconds(state.elapsedSeconds),
+                accentColor = TextSecondary
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = pipelineBadge,
+            color = if (state.activePipeline == VoicePipeline.ON_DEVICE_STT_MLKIT) AccentAmber else AccentBlue,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold
         )
 
-        Spacer(modifier = Modifier.height(40.dp))
+        Spacer(modifier = Modifier.height(26.dp))
 
         Box(
-            modifier = Modifier.size(210.dp),
+            modifier = Modifier.size(196.dp),
             contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
-                    .size(196.dp)
+                    .size(184.dp)
                     .scale(0.75f + outerPulse * 0.45f)
                     .clip(CircleShape)
                     .background(accentColor.copy(alpha = (1f - outerPulse) * 0.24f))
             )
             Box(
                 modifier = Modifier
-                    .size(148.dp)
+                    .size(138.dp)
                     .scale(breathingScale + smoothedAmplitude * 0.25f)
                     .clip(CircleShape)
                     .background(accentColor.copy(alpha = 0.18f))
@@ -290,7 +634,7 @@ private fun ListeningContent(
             )
             Box(
                 modifier = Modifier
-                    .size(104.dp)
+                    .size(96.dp)
                     .clip(CircleShape)
                     .background(accentColor),
                 contentAlignment = Alignment.Center
@@ -299,15 +643,15 @@ private fun ListeningContent(
                     imageVector = MicVector,
                     contentDescription = "녹음 중",
                     tint = BgDark,
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier.size(44.dp)
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(36.dp))
+        Spacer(modifier = Modifier.height(24.dp))
 
         Row(
-            modifier = Modifier.height(64.dp),
+            modifier = Modifier.height(54.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -316,10 +660,10 @@ private fun ListeningContent(
                 val motion = ((sin(wavePhase + index * 0.85f) + 1f) / 2f)
                 val heightFraction = (0.18f + smoothedAmplitude * 0.82f * weight) *
                     (0.72f + motion * 0.28f)
-                val barHeight = (12f + 50f * heightFraction.coerceIn(0f, 1f)).dp
+                val barHeight = (10f + 42f * heightFraction.coerceIn(0f, 1f)).dp
                 Box(
                     modifier = Modifier
-                        .width(10.dp)
+                        .width(9.dp)
                         .height(barHeight)
                         .clip(RoundedCornerShape(5.dp))
                         .background(accentColor)
@@ -327,29 +671,49 @@ private fun ListeningContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(36.dp))
+        if (state.partialTranscript.isNotBlank()) {
+            Spacer(modifier = Modifier.height(16.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(SurfaceDark)
+                    .border(1.dp, SurfaceHighlight, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = state.partialTranscript,
+                    color = TextPrimary,
+                    fontSize = 15.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
 
         Text(
             text = "말씀하세요... 탭하여 종료",
             color = TextPrimary,
-            fontSize = 24.sp,
+            fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
                 .background(SurfaceDark)
                 .border(1.dp, SurfaceHighlight, RoundedCornerShape(999.dp))
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(horizontal = 14.dp, vertical = 7.dp)
         ) {
             Text(
                 text = "말이 끝나고 1.2초 후 자동 번역됩니다",
                 color = TextSecondary,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 textAlign = TextAlign.Center
             )
         }
@@ -357,7 +721,11 @@ private fun ListeningContent(
 }
 
 @Composable
-private fun TranslatingContent() {
+private fun TranslatingContent(
+    state: TranslatorUiState.Translating,
+    direction: TranslationDirection
+) {
+    val engineColor = engineAccentColor(state.engine)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -366,26 +734,38 @@ private fun TranslatingContent() {
         verticalArrangement = Arrangement.Center
     ) {
         CircularProgressIndicator(
-            modifier = Modifier.size(72.dp),
-            color = AccentBlue,
+            modifier = Modifier.size(68.dp),
+            color = engineColor,
             trackColor = SurfaceHighlight,
             strokeWidth = 6.dp
         )
-        Spacer(modifier = Modifier.height(28.dp))
+        Spacer(modifier = Modifier.height(24.dp))
+        MiniBadge(text = "${state.engine.badgeLabel} 번역 엔진", color = engineColor)
+        Spacer(modifier = Modifier.height(14.dp))
         Text(
-            text = "베트남어로 번역 중...",
+            text = "${direction.targetKoreanName}로 번역 중...",
             color = TextPrimary,
             fontSize = 24.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = "잠시만 기다려 주세요",
-            color = TextSecondary,
-            fontSize = 16.sp,
-            textAlign = TextAlign.Center
-        )
+        if (state.previewText.isNotBlank()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "\"${state.previewText}\"",
+                color = TextSecondary,
+                fontSize = 15.sp,
+                textAlign = TextAlign.Center
+            )
+        } else {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "잠시만 기다려 주세요",
+                color = TextSecondary,
+                fontSize = 15.sp,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }
 
@@ -398,6 +778,23 @@ private fun ResultContent(
 ) {
     val backgroundInteraction = remember { MutableInteractionSource() }
     val scrollState = rememberScrollState()
+    val clipboard = LocalClipboardManager.current
+    var isFlipped by remember(state) { mutableStateOf(false) }
+    var showCopied by remember(state) { mutableStateOf(false) }
+
+    LaunchedEffect(showCopied) {
+        if (showCopied) {
+            delay(1_800L)
+            showCopied = false
+        }
+    }
+
+    val engineColor = engineAccentColor(state.engine)
+    val rotationAngle by animateFloatAsState(
+        targetValue = if (isFlipped) 180f else 0f,
+        animationSpec = tween(durationMillis = 280),
+        label = "cardFlip"
+    )
 
     Column(
         modifier = Modifier
@@ -407,100 +804,171 @@ private fun ResultContent(
                 indication = null,
                 onClick = onStartNewRecording
             )
-            .padding(horizontal = 24.dp, vertical = 24.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(SurfaceDark)
-                .border(1.dp, AccentGreen.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "🇻🇳 베트남어 (현지인에게 보여주세요)",
-                color = AccentGreen,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold
+            MiniBadge(
+                text = if (state.isAutoFallback) "${state.engine.badgeLabel} (자동 폴백)" else state.engine.badgeLabel,
+                color = engineColor
             )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(SurfaceDark)
+                    .border(1.dp, AccentGreen.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = "${state.direction.targetFlag} ${state.direction.targetKoreanName} (보여주세요)",
+                    color = AccentGreen,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
 
-        Column(
+        // Only the target translation card flips 180 degrees so the user's controls stay upright.
+        Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(scrollState)
-                .padding(vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+                .padding(vertical = 14.dp)
+                .graphicsLayer { rotationZ = rotationAngle }
+                .clip(RoundedCornerShape(22.dp))
+                .background(SurfaceDark.copy(alpha = 0.72f))
+                .border(1.5.dp, engineColor.copy(alpha = 0.38f), RoundedCornerShape(22.dp))
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = state.vietnameseText,
-                color = TextPrimary,
-                fontSize = 36.sp,
-                fontWeight = FontWeight.Bold,
-                lineHeight = 46.sp,
-                textAlign = TextAlign.Center
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = state.targetText,
+                    color = TextPrimary,
+                    fontSize = 36.sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 46.sp,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
 
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 8.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (state.koreanText.isNotBlank()) {
+            if (state.sourceText.isNotBlank()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(SurfaceDark)
-                        .border(1.dp, SurfaceHighlight, RoundedCornerShape(16.dp))
-                        .padding(horizontal = 18.dp, vertical = 14.dp)
+                        .border(1.dp, SurfaceHighlight, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 16.dp, vertical = 11.dp)
                 ) {
                     Text(
-                        text = state.koreanText,
+                        text = state.sourceText,
                         color = TextSecondary,
-                        fontSize = 16.sp,
-                        lineHeight = 23.sp,
+                        fontSize = 15.sp,
+                        lineHeight = 22.sp,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(12.dp))
             }
 
-            Button(
-                onClick = onReplayTts,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isSpeaking) AccentGreen else AccentBlue,
-                    contentColor = BgDark
-                ),
-                shape = RoundedCornerShape(999.dp),
-                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 16.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = VolumeUpVector,
-                    contentDescription = "다시 듣기",
-                    modifier = Modifier.size(24.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = if (isSpeaking) "재생 중..." else "다시 듣기 (TTS)",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Button(
+                    onClick = onReplayTts,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isSpeaking) AccentGreen else AccentBlue,
+                        contentColor = BgDark
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 13.dp),
+                    modifier = Modifier.weight(1.35f)
+                ) {
+                    Icon(
+                        imageVector = VolumeUpVector,
+                        contentDescription = "다시 듣기",
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isSpeaking) "재생 중" else "다시 듣기",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(state.targetText))
+                        showCopied = true
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 13.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = if (showCopied) CheckVector else CopyVector,
+                        contentDescription = "복사",
+                        tint = if (showCopied) AccentGreen else TextSecondary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = if (showCopied) "복사됨" else "복사",
+                        color = if (showCopied) AccentGreen else TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = { isFlipped = !isFlipped },
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 13.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = FlipVector,
+                        contentDescription = "180도 뒤집기",
+                        tint = if (isFlipped) AccentAmber else TextSecondary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = if (isFlipped) "원래대로" else "뒤집기",
+                        color = if (isFlipped) AccentAmber else TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = "화면 아무 곳이나 탭하면 새 녹음 시작",
+                text = "화면 빈 곳을 탭하면 새 녹음 시작",
                 color = TextMuted,
-                fontSize = 14.sp,
+                fontSize = 12.sp,
                 textAlign = TextAlign.Center
             )
         }
@@ -512,18 +980,24 @@ private fun ErrorContent(
     state: TranslatorUiState.Error,
     onRetry: () -> Unit,
     onRecordAgain: () -> Unit,
+    onStartOnDeviceVoice: () -> Unit,
+    onOpenTextInput: () -> Unit,
+    onOpenPhrasebook: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenOfflineSpeechSettings: () -> Unit,
     onRequestPermission: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 28.dp, vertical = 32.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Box(
             modifier = Modifier
-                .size(88.dp)
+                .size(72.dp)
                 .clip(CircleShape)
                 .background(AccentRed.copy(alpha = 0.16f))
                 .border(2.dp, AccentRed.copy(alpha = 0.6f), CircleShape),
@@ -532,123 +1006,166 @@ private fun ErrorContent(
             Text(
                 text = "!",
                 color = AccentRed,
-                fontSize = 42.sp,
+                fontSize = 36.sp,
                 fontWeight = FontWeight.Bold
             )
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Text(
-            text = if (state.needsPermission) "권한 확인 필요" else "번역 오류",
+            text = if (state.needsPermission) "권한 확인 필요" else "통역 안내",
             color = AccentAmber,
-            fontSize = 16.sp,
+            fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         Text(
             text = state.message,
             color = TextPrimary,
-            fontSize = 20.sp,
+            fontSize = 18.sp,
             fontWeight = FontWeight.Medium,
-            lineHeight = 29.sp,
+            lineHeight = 26.sp,
             textAlign = TextAlign.Center
         )
 
-        Spacer(modifier = Modifier.height(32.dp))
+        if (!state.fallbackHint.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(SurfaceDark)
+                    .border(1.dp, AccentAmber.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = state.fallbackHint,
+                    color = TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(22.dp))
 
         if (state.canRetry) {
             Button(
                 onClick = onRetry,
+                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = BgDark),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(imageVector = RefreshVector, contentDescription = "재전송", modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(text = "저장된 녹음 재전송 (다시 말하기 불필요)", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
+        if (state.needsPermission) {
+            Button(
+                onClick = onRequestPermission,
+                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = BgDark),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(imageVector = MicVector, contentDescription = "마이크 권한 허용", modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(text = "마이크 권한 허용", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
+        if (state.offerOnDeviceVoiceRetry && !state.needsPermission) {
+            Button(
+                onClick = onStartOnDeviceVoice,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = AccentBlue,
+                    containerColor = if (state.canRetry) AccentAmber else AccentGreen,
                     contentColor = BgDark
                 ),
-                shape = RoundedCornerShape(16.dp),
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = RefreshVector,
-                    contentDescription = "재전송",
-                    modifier = Modifier.size(22.dp)
-                )
+                Icon(imageVector = MicVector, contentDescription = "온디바이스 음성", modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "재전송",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Text(text = "온디바이스 모드로 바로 다시 말하기", fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
+        if (state.offerDirectTextInput) {
             OutlinedButton(
-                onClick = onRecordAgain,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary),
-                shape = RoundedCornerShape(16.dp),
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 15.dp),
+                onClick = onOpenTextInput,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 13.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = MicVector,
-                    contentDescription = "다시 녹음",
-                    modifier = Modifier.size(20.dp)
-                )
+                Icon(imageVector = KeyboardVector, contentDescription = "직접 입력", tint = AccentBlue, modifier = Modifier.size(19.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(text = "텍스트 직접 입력하여 즉시 번역", color = AccentBlue, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
+        if (state.offerVoicePackSettings) {
+            OutlinedButton(
+                onClick = onOpenOfflineSpeechSettings,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 13.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(text = "기기 오프라인 음성팩 설정 열기", color = AccentAmber, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
+        if (state.offerModelDownloadSettings || state.offerApiKeySettings) {
+            OutlinedButton(
+                onClick = onOpenSettings,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 13.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(imageVector = SettingsVector, contentDescription = "설정", tint = AccentGreen, modifier = Modifier.size(19.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "다시 녹음",
-                    fontSize = 16.sp,
+                    text = if (state.offerModelDownloadSettings) "설정에서 오프라인 번역 모델 다운로드" else "설정에서 API 키 확인",
+                    color = AccentGreen,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
             }
-        } else if (state.needsPermission) {
-            Button(
-                onClick = onRequestPermission,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = AccentBlue,
-                    contentColor = BgDark
-                ),
-                shape = RoundedCornerShape(16.dp),
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(
-                    imageVector = MicVector,
-                    contentDescription = "마이크 권한 허용",
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "마이크 권한 허용",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (!state.needsPermission) {
+                OutlinedButton(
+                    onClick = onRecordAgain,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(text = "다시 녹음", color = TextSecondary, fontSize = 13.sp)
+                }
             }
-        } else {
-            Button(
-                onClick = onRecordAgain,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = AccentGreen,
-                    contentColor = BgDark
-                ),
-                shape = RoundedCornerShape(16.dp),
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
-                modifier = Modifier.fillMaxWidth()
+            OutlinedButton(
+                onClick = onOpenPhrasebook,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                Icon(
-                    imageVector = MicVector,
-                    contentDescription = "다시 녹음",
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "다시 녹음",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Text(text = "오프라인 회화집", color = AccentGreen, fontSize = 13.sp)
             }
         }
     }
@@ -661,117 +1178,28 @@ private fun StatusPill(text: String, accentColor: Color) {
             .clip(RoundedCornerShape(999.dp))
             .background(SurfaceDark)
             .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(10.dp)
+                .size(9.dp)
                 .clip(CircleShape)
                 .background(accentColor)
         )
         Text(
             text = text,
             color = accentColor,
-            fontSize = 14.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Bold
         )
     }
 }
 
-private val MicVector: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "MicVector",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f
-    ).apply {
-        path(fill = SolidColor(Color.White)) {
-            moveTo(12f, 14f)
-            curveTo(13.66f, 14f, 15f, 12.66f, 15f, 11f)
-            verticalLineTo(5f)
-            curveTo(15f, 3.34f, 13.66f, 2f, 12f, 2f)
-            curveTo(10.34f, 2f, 9f, 3.34f, 9f, 5f)
-            verticalLineTo(11f)
-            curveTo(9f, 12.66f, 10.34f, 14f, 12f, 14f)
-            close()
-        }
-        path(
-            stroke = SolidColor(Color.White),
-            strokeLineWidth = 2f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round
-        ) {
-            moveTo(5f, 11f)
-            curveTo(5f, 14.87f, 8.13f, 18f, 12f, 18f)
-            curveTo(15.87f, 18f, 19f, 14.87f, 19f, 11f)
-            moveTo(12f, 18f)
-            verticalLineTo(22f)
-            moveTo(8.5f, 22f)
-            horizontalLineTo(15.5f)
-        }
-    }.build()
-}
-
-private val VolumeUpVector: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "VolumeUpVector",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f
-    ).apply {
-        path(fill = SolidColor(Color.White)) {
-            moveTo(3f, 9f)
-            verticalLineTo(15f)
-            horizontalLineTo(7f)
-            lineTo(12f, 20f)
-            verticalLineTo(4f)
-            lineTo(7f, 9f)
-            horizontalLineTo(3f)
-            close()
-        }
-        path(
-            stroke = SolidColor(Color.White),
-            strokeLineWidth = 2f,
-            strokeLineCap = StrokeCap.Round
-        ) {
-            moveTo(15.5f, 8.5f)
-            curveTo(16.8f, 9.8f, 16.8f, 14.2f, 15.5f, 15.5f)
-            moveTo(18.5f, 5.5f)
-            curveTo(21.5f, 8.5f, 21.5f, 15.5f, 18.5f, 18.5f)
-        }
-    }.build()
-}
-
-private val RefreshVector: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "RefreshVector",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f
-    ).apply {
-        path(
-            stroke = SolidColor(Color.White),
-            strokeLineWidth = 2.2f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round
-        ) {
-            moveTo(20f, 11f)
-            curveTo(19.5f, 6.8f, 16f, 3.8f, 11.9f, 4f)
-            curveTo(8.3f, 4.1f, 5.2f, 6.6f, 4.3f, 10f)
-            moveTo(20f, 4.5f)
-            verticalLineTo(11f)
-            horizontalLineTo(13.5f)
-            moveTo(4f, 13f)
-            curveTo(4.5f, 17.2f, 8f, 20.2f, 12.1f, 20f)
-            curveTo(15.7f, 19.9f, 18.8f, 17.4f, 19.7f, 14f)
-            moveTo(4f, 19.5f)
-            verticalLineTo(13f)
-            horizontalLineTo(10.5f)
-        }
-    }.build()
+private fun formatElapsedSeconds(seconds: Int): String {
+    val safe = seconds.coerceAtLeast(0)
+    val mins = safe / 60
+    val secs = safe % 60
+    return String.format(Locale.US, "%02d:%02d", mins, secs)
 }

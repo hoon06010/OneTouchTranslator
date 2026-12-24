@@ -57,16 +57,23 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        if (savedInstanceState == null) {
+        if (savedInstanceState == null && viewModel.shouldAutoRecordOnLaunch()) {
             triggerZeroClickStart(forceRestart = true)
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshExternalStatuses()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         configureLockScreenAndWakeUp()
-        triggerZeroClickStart(forceRestart = true)
+        if (viewModel.shouldAutoRecordOnLaunch()) {
+            triggerZeroClickStart(forceRestart = true)
+        }
     }
 
     override fun onStop() {

@@ -15,3 +15,17 @@
 -keepclasseswithmembers class com.onetouch.translator.network.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep,includedescriptorclasses class com.onetouch.translator.model.**$$serializer { *; }
+-keepclassmembers class com.onetouch.translator.model.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.onetouch.translator.model.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class com.onetouch.translator.data.**$$serializer { *; }
+-keepclassmembers class com.onetouch.translator.data.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.onetouch.translator.data.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
