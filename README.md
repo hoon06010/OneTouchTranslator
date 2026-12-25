@@ -41,8 +41,8 @@ UI 전체는 **TDS Mobile 디자인 시스템**(`ui/theme/TdsTokens.kt`, `ui/the
    ```
 4. **자동 계산서 편의 기능:** 하단 `메뉴 계산서` 탭 배지(담은 주문 수 또는 인식 항목 수 표시), 카테고리 필터(`TdsFilterChip`), 가격 확인 필요(`needs_review`) 배지 및 항목 직접 수정, 수량 스테퍼, 실시간 VND 합계/예상 원화 환산(오프라인 환율 커스텀 설정), 1/N 더치페이 계산, 베트남어 주문 카드(`180° 뒤집기` + TTS 읽어주기), 개별 메뉴·주문 문구 **`번역 탭으로 보내기`**.
 
-### 모드 3: 번역 (기존 음성/텍스트 통역 유지)
-- 기존 **Upstage Solar(`solar-pro-4` / `solar-mini-4-5`, `UPSTAGE_API_KEY`) + ML Kit 온디바이스(`KO ↔ VI`)** 양방향 하이브리드 통역, 직접 입력, 여행 회화집, 최근 기록(30건), 문장 수정, 180° 뒤집기, 수동 TTS 재생을 그대로 유지합니다.
+### 모드 3: 번역 (음성/텍스트 통역 · Upstage Solar + Gemma 4 온디바이스)
+- **Upstage Solar(`solar-pro-4` / `solar-mini-4-5`, `UPSTAGE_API_KEY`) + Gemma 4 E4B 온디바이스(`KO ↔ VI`)** 양방향 하이브리드 통역, 직접 입력, 여행 회화집, 최근 기록(30건), 문장 수정, 180° 뒤집기, 수동 TTS 재생을 지원합니다 (ML Kit 미사용 · 비전 탭과 동일한 단일 Gemma 4 엔진 공유).
 - `직접 입력` / `회화집` / `기록` 버튼은 `번역` 탭 내부 상단으로, `설정` 버튼은 앱 공통 상단 바 우측으로 재배치해 하단 3탭 바와 중복되지 않도록 정리했습니다.
 - 음성 자동 녹음은 **번역 탭** 진입 시에만 동작하며, 다른 탭으로 이동하거나 스와이프하면 마이크를 즉시 해제합니다(`cancelListeningToIdle()`).
 
@@ -51,7 +51,7 @@ UI 전체는 **TDS Mobile 디자인 시스템**(`ui/theme/TdsTokens.kt`, `ui/the
 ## 모델 및 API 키 설정 가이드
 
 ### 1. 온디바이스 `Gemma 4 E4B` (`.litertlm`, 약 3.49GB) 설치 및 보존
-`Gemma 4 E4B`만 설치하면 **`GEMINI_API_KEY`·`UPSTAGE_API_KEY`나 인터넷 연결 없이 온디바이스 단독으로 상품 사진 번역과 메뉴판 크롭 분석이 모두 동작**합니다.
+`Gemma 4 E4B` 하나만 설치하면 **`GEMINI_API_KEY`·`UPSTAGE_API_KEY`나 인터넷 연결 없이 온디바이스 단독으로 ① 한↔베 음성/텍스트 번역, ② 상품 사진 번역, ③ 메뉴판 크롭 분석이 모두 동작**합니다.
 1. **인앱 다운로드 (DoH DNS 폴백 + 자동 이어받기):** 우상단 **설정** → **`Wi-Fi에서 Gemma 4 E4B 다운로드`**. 시스템 DNS가 `huggingface.co`를 찾지 못할 때 Cloudflare(`1.1.1.1`)/Google(`8.8.8.8`) DoH로 자동 우회하며, 네트워크 일시 끊김 시 `.part` 이어받기를 자동 재시도합니다.
 2. **브라우저 다운로드 / 기기 파일 불러오기 (오프라인):** **설정** → **`브라우저로 다운로드`**(또는 PC/SD카드 복사)로 `Download` 폴더에 받은 `.litertlm` 파일을 **`기기 파일에서 불러오기 (.litertlm)`** 로 선택하면 진행률 표시와 함께 등록됩니다.
 3. **앱 삭제 대비 영구 백업 & 덮어쓰기 업데이트:**
@@ -66,7 +66,7 @@ UI 전체는 **TDS Mobile 디자인 시스템**(`ui/theme/TdsTokens.kt`, `ui/the
    ```
 
 ### 2. API 키 설정
-- **Gemini 2.5 Flash API 키 (`GEMINI_API_KEY`):** 온라인 메뉴판 전체 자동 파싱에 사용. 앱 내 **설정** → **Gemini 2.5 Flash API 키**에서 저장하거나, 빌드 시 `local.properties` / 환경변수 `GEMINI_API_KEY`로 주입할 수 있습니다.
+- **Gemini 2.5 Flash API 키 (`GEMINI_API_KEY`):** 온라인 메뉴판 전체 자동 파싱에 사용. 앱 내 **설정** → **Gemini Vision**에서 저장하거나, 빌드 시 `local.properties` / 환경변수 `GEMINI_API_KEY`로 주입할 수 있습니다.
 - **Upstage Solar API 키 (`UPSTAGE_API_KEY`):** 음성 통역 탭 클라우드 번역에 사용. 앱 내 **설정** 또는 `local.properties` / 환경변수 `UPSTAGE_API_KEY`로 설정할 수 있습니다.
 
 ---
@@ -79,4 +79,4 @@ UI 전체는 **TDS Mobile 디자인 시스템**(`ui/theme/TdsTokens.kt`, `ui/the
 
 - 산출물: `app/build/outputs/apk/debug/app-debug.apk`
 - 테스트 리포트: `app/build/reports/tests/testDebugUnitTest/index.html`
-- 주요 기술 스택: Kotlin `2.4.21`, Jetpack Compose (BOM `2024.10.01`), Material 3, MVVM, CameraX `1.4.1`, `ExifInterface 1.3.7`, Google AI Edge `LiteRT-LM` (`litertlm-android:0.21.0`), Gemini 2.5 Flash REST API, Upstage Solar API, ML Kit Translate `17.0.3`, `kotlinx-serialization-json 1.7.3`, OkHttp `4.12.0`, compileSdk/targetSdk `35`, minSdk `26`.
+- 주요 기술 스택: Kotlin `2.4.21`, Jetpack Compose (BOM `2024.10.01`), Material 3, MVVM, CameraX `1.4.1`, `ExifInterface 1.3.7`, Google AI Edge `LiteRT-LM` (`litertlm-android:0.21.0`), Gemini 2.5 Flash REST API, Upstage Solar API, `kotlinx-serialization-json 1.7.3`, OkHttp `4.12.0`, compileSdk/targetSdk `35`, minSdk `26`.

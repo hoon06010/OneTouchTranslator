@@ -10,6 +10,7 @@ import com.onetouch.translator.network.TranslationException
 import com.onetouch.translator.vision.GemmaLiteRtEngineManager
 import com.onetouch.translator.vision.GemmaModelFileManager
 import com.onetouch.translator.vision.GemmaModelLoadState
+import com.onetouch.translator.vision.GemmaRuntimeRepository
 import com.onetouch.translator.vision.ImageCropMath
 import com.onetouch.translator.vision.MainHomeTab
 import com.onetouch.translator.vision.MenuBillItem
@@ -108,11 +109,11 @@ data class MenuCalculatorUiState(
  */
 class VisionViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
-    private val modelFileManager = GemmaModelFileManager(appContext)
-    private val engineManager = GemmaLiteRtEngineManager(
-        context = appContext,
-        onStateChanged = { nextState -> _gemmaState.value = nextState }
-    )
+    private val gemmaRuntime = GemmaRuntimeRepository.getInstance(appContext)
+    private val modelFileManager: GemmaModelFileManager
+        get() = gemmaRuntime.modelFileManager
+    private val engineManager: GemmaLiteRtEngineManager
+        get() = gemmaRuntime.engineManager
 
     private var cachedGeminiKey: String = ""
     private val geminiClient = GeminiVisionClient(
@@ -122,14 +123,9 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
     private val _activeTab = MutableStateFlow(MainHomeTab.PRODUCT_TRANSLATE)
     val activeTab: StateFlow<MainHomeTab> = _activeTab.asStateFlow()
 
-    private val _gemmaState = MutableStateFlow<GemmaModelLoadState>(GemmaModelLoadState.NotInstalled)
-    val gemmaState: StateFlow<GemmaModelLoadState> = _gemmaState.asStateFlow()
-
-    private val _partialDownloadBytes = MutableStateFlow(0L)
-    val partialDownloadBytes: StateFlow<Long> = _partialDownloadBytes.asStateFlow()
-
-    private val _recoverableDownloadModel = MutableStateFlow<RecoverableDownloadModel?>(null)
-    val recoverableDownloadModel: StateFlow<RecoverableDownloadModel?> = _recoverableDownloadModel.asStateFlow()
+    val gemmaState: StateFlow<GemmaModelLoadState> = gemmaRuntime.gemmaState
+    val partialDownloadBytes: StateFlow<Long> = gemmaRuntime.partialDownloadBytes
+    val recoverableDownloadModel: StateFlow<RecoverableDownloadModel?> = gemmaRuntime.recoverableDownloadModel
 
     private val _productState = MutableStateFlow<ProductUiState>(ProductUiState.Idle)
     val productState: StateFlow<ProductUiState> = _productState.asStateFlow()
@@ -137,10 +133,9 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
     private val _menuState = MutableStateFlow(MenuCalculatorUiState())
     val menuState: StateFlow<MenuCalculatorUiState> = _menuState.asStateFlow()
 
-    private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 6)
     val toastEvents: SharedFlow<String> = _toastEvents.asSharedFlow()
 
-    private var modelDownloadJob: Job? = null
     private var visionTaskJob: Job? = null
     private var lastProductSourceUri: Uri? = null
     private var lastProductSourceBitmap: Bitmap? = null
@@ -148,7 +143,12 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
     private var lastProductPreparedPreview: Bitmap? = null
 
     init {
-        refreshGemmaModelStatus()
+        gemmaRuntime.refreshModelStatus()
+        viewModelScope.launch {
+            gemmaRuntime.toastEvents.collect { msg ->
+                _toastEvents.tryEmit(msg)
+            }
+        }
     }
 
     fun selectTab(tab: MainHomeTab) {
@@ -161,187 +161,39 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun refreshGemmaModelStatus() {
-        _partialDownloadBytes.value = modelFileManager.getPartialDownloadBytes()
-        val current = _gemmaState.value
-        if (current is GemmaModelLoadState.Downloading ||
-            current is GemmaModelLoadState.Importing ||
-            current is GemmaModelLoadState.Loading ||
-            current is GemmaModelLoadState.Ready ||
-            current is GemmaModelLoadState.Inferring
-        ) {
-            return
-        }
-        val installed = modelFileManager.findInstalledModel()
-        if (installed != null) {
-            _recoverableDownloadModel.value = null
-            _gemmaState.value = GemmaModelLoadState.InstalledIdle(installed.absolutePath, installed.sizeBytes)
-        } else {
-            _recoverableDownloadModel.value = modelFileManager.findRecoverableDownloadModel()
-            if (current !is GemmaModelLoadState.Error) {
-                _gemmaState.value = GemmaModelLoadState.NotInstalled
-            }
-        }
+        gemmaRuntime.refreshModelStatus()
     }
 
     fun startGemmaModelDownload() {
-        if (modelDownloadJob?.isActive == true) return
-        modelDownloadJob = viewModelScope.launch {
-            try {
-                val existingPart = modelFileManager.getPartialDownloadBytes()
-                _gemmaState.value = GemmaModelLoadState.Downloading(existingPart, 0L)
-                val info = modelFileManager.downloadModel { downloaded, total ->
-                    _partialDownloadBytes.value = downloaded
-                    _gemmaState.value = GemmaModelLoadState.Downloading(downloaded, total)
-                }
-                _partialDownloadBytes.value = 0L
-                _recoverableDownloadModel.value = null
-                _gemmaState.value = GemmaModelLoadState.InstalledIdle(info.absolutePath, info.sizeBytes)
-                _toastEvents.tryEmit("Gemma 4 E4B 모델 다운로드가 완료되었습니다.")
-            } catch (e: CancellationException) {
-                _partialDownloadBytes.value = modelFileManager.getPartialDownloadBytes()
-                val installed = modelFileManager.findInstalledModel()
-                _gemmaState.value = if (installed != null) {
-                    GemmaModelLoadState.InstalledIdle(installed.absolutePath, installed.sizeBytes)
-                } else {
-                    GemmaModelLoadState.NotInstalled
-                }
-                throw e
-            } catch (e: Exception) {
-                _partialDownloadBytes.value = modelFileManager.getPartialDownloadBytes()
-                val installed = modelFileManager.findInstalledModel()
-                _gemmaState.value = GemmaModelLoadState.Error(
-                    message = e.message ?: "모델 다운로드 중 오류가 발생했습니다.",
-                    hasModelFile = installed != null
-                )
-            }
-        }
+        gemmaRuntime.startModelDownload()
     }
 
     fun cancelGemmaModelDownload() {
-        modelDownloadJob?.cancel()
-        modelDownloadJob = null
-        _partialDownloadBytes.value = modelFileManager.getPartialDownloadBytes()
-        val installed = modelFileManager.findInstalledModel()
-        _gemmaState.value = if (installed != null) {
-            GemmaModelLoadState.InstalledIdle(installed.absolutePath, installed.sizeBytes)
-        } else {
-            GemmaModelLoadState.NotInstalled
-        }
+        gemmaRuntime.cancelModelTransfer()
     }
 
     fun importGemmaModelFromUri(uri: Uri) {
-        if (modelDownloadJob?.isActive == true) return
-        modelDownloadJob = viewModelScope.launch {
-            try {
-                _gemmaState.value = GemmaModelLoadState.Importing(0L, 0L, isBackupExport = false)
-                val info = modelFileManager.importModelFromUri(uri) { copied, total ->
-                    _gemmaState.value = GemmaModelLoadState.Importing(copied, total, isBackupExport = false)
-                }
-                _partialDownloadBytes.value = 0L
-                _recoverableDownloadModel.value = null
-                _gemmaState.value = GemmaModelLoadState.InstalledIdle(info.absolutePath, info.sizeBytes)
-                _toastEvents.tryEmit("Gemma 4 E4B 모델 파일을 등록했습니다. 이제 인터넷 없이 사진 분석이 가능합니다!")
-            } catch (e: CancellationException) {
-                val installed = modelFileManager.findInstalledModel()
-                _gemmaState.value = if (installed != null) {
-                    GemmaModelLoadState.InstalledIdle(installed.absolutePath, installed.sizeBytes)
-                } else {
-                    GemmaModelLoadState.NotInstalled
-                }
-                throw e
-            } catch (e: Exception) {
-                val installed = modelFileManager.findInstalledModel()
-                _gemmaState.value = GemmaModelLoadState.Error(
-                    message = e.message ?: "모델 파일 불러오기에 실패했습니다.",
-                    hasModelFile = installed != null
-                )
-            }
-        }
+        gemmaRuntime.importModelFromUri(uri)
     }
 
     fun restoreRecoverableDownloadModel() {
-        val candidate = _recoverableDownloadModel.value ?: return
-        importGemmaModelFromUri(candidate.uri)
+        gemmaRuntime.restoreRecoverableDownloadModel()
     }
 
     fun backupGemmaModelToDownloads() {
-        if (modelDownloadJob?.isActive == true) return
-        val previousState = _gemmaState.value
-        modelDownloadJob = viewModelScope.launch {
-            try {
-                _gemmaState.value = GemmaModelLoadState.Importing(0L, 0L, isBackupExport = true)
-                val savedLocation = modelFileManager.backupInstalledModelToDownloads { copied, total ->
-                    _gemmaState.value = GemmaModelLoadState.Importing(copied, total, isBackupExport = true)
-                }
-                val installed = modelFileManager.findInstalledModel()
-                _gemmaState.value = if (installed != null) {
-                    if (previousState is GemmaModelLoadState.Ready) previousState
-                    else GemmaModelLoadState.InstalledIdle(installed.absolutePath, installed.sizeBytes)
-                } else {
-                    GemmaModelLoadState.NotInstalled
-                }
-                _toastEvents.tryEmit("백업 완료: $savedLocation (앱을 삭제해도 파일이 유지됩니다)")
-            } catch (e: CancellationException) {
-                val installed = modelFileManager.findInstalledModel()
-                _gemmaState.value = if (installed != null) {
-                    if (previousState is GemmaModelLoadState.Ready) previousState
-                    else GemmaModelLoadState.InstalledIdle(installed.absolutePath, installed.sizeBytes)
-                } else {
-                    GemmaModelLoadState.NotInstalled
-                }
-                throw e
-            } catch (e: Exception) {
-                val installed = modelFileManager.findInstalledModel()
-                _gemmaState.value = if (installed != null) {
-                    if (previousState is GemmaModelLoadState.Ready) previousState
-                    else GemmaModelLoadState.InstalledIdle(installed.absolutePath, installed.sizeBytes)
-                } else {
-                    GemmaModelLoadState.Error(
-                        message = e.message ?: "다운로드 폴더 백업에 실패했습니다.",
-                        hasModelFile = false
-                    )
-                }
-                _toastEvents.tryEmit(e.message ?: "다운로드 폴더 백업에 실패했습니다.")
-            }
-        }
+        gemmaRuntime.backupModelToDownloads()
     }
 
     fun preloadGemmaModel() {
-        val installed = modelFileManager.findInstalledModel()
-        if (installed == null) {
-            _gemmaState.value = GemmaModelLoadState.NotInstalled
-            _toastEvents.tryEmit("먼저 Gemma 4 E4B 모델(.litertlm)을 다운로드하거나 기기에서 불러와 주세요.")
-            return
-        }
-        viewModelScope.launch {
-            try {
-                val backend = engineManager.ensureLoaded(installed.absolutePath)
-                _toastEvents.tryEmit("Gemma 4 E4B 모델 로드 완료 (${backend.badgeLabel})")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _toastEvents.tryEmit(e.message ?: "Gemma 4 E4B 모델 로드에 실패했습니다.")
-            }
-        }
+        gemmaRuntime.preloadModel()
     }
 
     fun unloadGemmaModel() {
-        viewModelScope.launch {
-            engineManager.unload(modelFileManager.findInstalledModel())
-            _toastEvents.tryEmit("온디바이스 모델을 메모리에서 해제했습니다.")
-        }
+        gemmaRuntime.unloadModel()
     }
 
     fun deleteGemmaModel() {
-        cancelGemmaModelDownload()
-        viewModelScope.launch {
-            engineManager.unload(null)
-            modelFileManager.deleteInstalledModels()
-            _partialDownloadBytes.value = 0L
-            _recoverableDownloadModel.value = modelFileManager.findRecoverableDownloadModel()
-            _gemmaState.value = GemmaModelLoadState.NotInstalled
-            _toastEvents.tryEmit("앱 내부의 Gemma 4 E4B 모델을 삭제했습니다.")
-        }
+        gemmaRuntime.deleteModel()
     }
 
     // -------------------------------------------------------------------------
@@ -810,9 +662,7 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
-        modelDownloadJob?.cancel()
         visionTaskJob?.cancel()
-        engineManager.shutdown()
         super.onCleared()
     }
 }

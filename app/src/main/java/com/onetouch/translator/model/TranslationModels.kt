@@ -44,7 +44,7 @@ enum class TranslationMode(
     AUTO(
         label = "자동 (추천)",
         shortBadge = "자동",
-        description = "온라인·API 키 설정 시 Upstage Solar 우선, 오프라인·오류 시 온디바이스 자동 폴백"
+        description = "온라인·API 키 설정 시 Upstage Solar 우선, 오프라인·오류 시 Gemma 4 온디바이스 자동 폴백"
     ),
     ONLINE_SOLAR(
         label = "온라인 전용 (Upstage Solar)",
@@ -52,9 +52,9 @@ enum class TranslationMode(
         description = "Upstage Solar 클라우드 번역만 사용 (최고 품질, 인터넷·API 키 필요)"
     ),
     OFFLINE_ON_DEVICE(
-        label = "오프라인 전용 (온디바이스)",
-        shortBadge = "온디바이스 전용",
-        description = "인터넷·API 키 없이 기기 내 음성인식 + ML Kit 번역"
+        label = "오프라인 전용 (Gemma 4 온디바이스)",
+        shortBadge = "Gemma 4 전용",
+        description = "인터넷·API 키 없이 기기 내 음성인식 + Gemma 4 온디바이스 번역"
     )
 }
 
@@ -118,7 +118,7 @@ enum class TranslationDirection(
 @Serializable
 enum class TranslationEngine(val badgeLabel: String) {
     SOLAR("Upstage Solar"),
-    ON_DEVICE("온디바이스"),
+    ON_DEVICE("Gemma 4 온디바이스"),
     PHRASEBOOK("회화집")
 }
 
@@ -160,17 +160,6 @@ enum class TranslationErrorKind {
     STT_NO_SPEECH,
     MIC_ERROR,
     PERMISSION_DENIED
-}
-
-/**
- * Download lifecycle state of the ML Kit KO <-> VI on-device translation models.
- */
-sealed interface MlKitModelState {
-    data object Checking : MlKitModelState
-    data object NotDownloaded : MlKitModelState
-    data class Downloading(val wifiOnly: Boolean) : MlKitModelState
-    data object Ready : MlKitModelState
-    data class Error(val message: String) : MlKitModelState
 }
 
 /**

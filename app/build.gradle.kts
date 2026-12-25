@@ -45,8 +45,8 @@ android {
         applicationId = "com.onetouch.translator"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.1.0"
 
         buildConfigField("String", "UPSTAGE_API_KEY", "\"$escapedUpstageApiKey\"")
         buildConfigField("String", "GEMINI_API_KEY", "\"$escapedGeminiApiKey\"")
@@ -122,9 +122,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("com.google.mlkit:translate:17.0.3")
 
-    // On-device VLM (LiteRT-LM for Gemma 4 E4B; gemma-4-E4B-it.litertlm requires runtime >= 0.20.0)
+    // Unified on-device VLM & KO<->VI translator (LiteRT-LM for Gemma 4 E4B)
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
 
     // CameraX & EXIF orientation handling

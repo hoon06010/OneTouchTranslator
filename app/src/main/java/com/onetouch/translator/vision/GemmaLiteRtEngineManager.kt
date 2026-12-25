@@ -13,6 +13,8 @@ import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.ResponseFormat
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
+import com.onetouch.translator.model.TranslationDirection
+import com.onetouch.translator.network.TranslationResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +50,13 @@ internal interface LiteRtConversationHandle {
         responseJsonSchema: String?
     ): String
 
+    suspend fun streamTextReply(
+        userPrompt: String,
+        responseJsonSchema: String?
+    ): String {
+        throw UnsupportedOperationException("streamTextReply not implemented")
+    }
+
     fun cancelProcess()
     fun close()
 }
@@ -74,6 +83,22 @@ private class RealLiteRtConversationHandle(
             Content.ImageFile(imageFilePath),
             Content.Text(userPrompt)
         )
+        val format = responseJsonSchema?.let { schema -> ResponseFormat.json(schema) }
+        val replyBuilder = StringBuilder()
+        conversation.sendMessageStream(
+            contents = contents,
+            responseFormat = format
+        ).collect { chunk ->
+            replyBuilder.append(GemmaLiteRtEngineManager.extractTextFromMessage(chunk))
+        }
+        return replyBuilder.toString()
+    }
+
+    override suspend fun streamTextReply(
+        userPrompt: String,
+        responseJsonSchema: String?
+    ): String {
+        val contents = Contents.of(Content.Text(userPrompt))
         val format = responseJsonSchema?.let { schema -> ResponseFormat.json(schema) }
         val replyBuilder = StringBuilder()
         conversation.sendMessageStream(
@@ -231,6 +256,41 @@ class GemmaLiteRtEngineManager internal constructor(
         }
     }
 
+    suspend fun translateText(
+        modelPath: String,
+        inputText: String,
+        direction: TranslationDirection
+    ): Pair<TranslationResult, GemmaActiveBackend> = withContext(engineDispatcher) {
+        val cleaned = inputText.trim()
+        require(cleaned.isNotEmpty()) { "번역할 텍스트를 입력해 주세요." }
+
+        val userPrompt = when (direction) {
+            TranslationDirection.KO_TO_VI ->
+                "다음 한국어 문장을 원문(ko)으로 유지하고 베트남 현지인이 자연스럽게 이해하는 구어체 베트남어(vi)로 번역해 JSON으로 출력하세요:\n$cleaned"
+            TranslationDirection.VI_TO_KO ->
+                "다음 베트남어 문장을 원문(vi)으로 유지하고 한국인 여행객이 바로 이해하는 자연스러운 한국어(ko)로 번역해 JSON으로 출력하세요:\n$cleaned"
+        }
+
+        mutex.withLock {
+            executeWithCpuFallbackLocked(
+                modelPath = modelPath,
+                imageFilePath = null,
+                systemInstruction = textTranslationSystemInstruction(direction),
+                userPrompt = userPrompt,
+                responseJsonSchema = TRANSLATION_RESPONSE_JSON_SCHEMA,
+                maxOutputTokens = TEXT_TRANSLATION_MAX_OUTPUT_TOKENS,
+                emptyOutputErrorMessage = "온디바이스 Gemma 4 모델이 번역 결과를 생성하지 못했습니다. 문장을 다시 입력해 주세요.",
+                parseAndValidate = { raw ->
+                    VisionOutputParsers.parseTextTranslationOrNull(
+                        rawOutput = raw,
+                        sourceInput = cleaned,
+                        direction = direction
+                    )
+                }
+            )
+        }
+    }
+
     suspend fun unload(installedInfo: LocalModelFileInfo?) = withContext(engineDispatcher) {
         mutex.withLock {
             releaseLocked()
@@ -259,7 +319,7 @@ class GemmaLiteRtEngineManager internal constructor(
 
     private suspend fun <T : Any> executeWithCpuFallbackLocked(
         modelPath: String,
-        imageFilePath: String,
+        imageFilePath: String?,
         systemInstruction: String,
         userPrompt: String,
         responseJsonSchema: String,
@@ -284,7 +344,7 @@ class GemmaLiteRtEngineManager internal constructor(
             throw e
         } catch (gpuFailure: Throwable) {
             if (backendUsed != GemmaActiveBackend.CPU_FALLBACK) {
-                Log.w(TAG, "Multimodal inference on $backendUsed failed; retrying on CPU_FALLBACK", gpuFailure)
+                Log.w(TAG, "Gemma inference on $backendUsed failed; retrying on CPU_FALLBACK", gpuFailure)
                 releaseLocked()
                 val cpuBackend = initializeCpuOnlyLocked(modelPath)
                 val retryResult = runValidatedMultimodalPromptLocked(
@@ -390,7 +450,7 @@ class GemmaLiteRtEngineManager internal constructor(
      */
     private suspend fun <T : Any> runValidatedMultimodalPromptLocked(
         backend: GemmaActiveBackend,
-        imageFilePath: String,
+        imageFilePath: String?,
         systemInstruction: String,
         userPrompt: String,
         responseJsonSchema: String,
@@ -450,7 +510,7 @@ class GemmaLiteRtEngineManager internal constructor(
 
     private suspend fun executeSingleConversationAttemptLocked(
         liveEngine: LiteRtEngineHandle,
-        imageFilePath: String,
+        imageFilePath: String?,
         systemInstruction: String,
         userPrompt: String,
         maxOutputTokens: Int,
@@ -465,11 +525,18 @@ class GemmaLiteRtEngineManager internal constructor(
         )
         activeConversation = conversation
         return try {
-            conversation.streamMultimodalReply(
-                imageFilePath = imageFilePath,
-                userPrompt = userPrompt,
-                responseJsonSchema = responseJsonSchema
-            )
+            if (imageFilePath != null) {
+                conversation.streamMultimodalReply(
+                    imageFilePath = imageFilePath,
+                    userPrompt = userPrompt,
+                    responseJsonSchema = responseJsonSchema
+                )
+            } else {
+                conversation.streamTextReply(
+                    userPrompt = userPrompt,
+                    responseJsonSchema = responseJsonSchema
+                )
+            }
         } catch (t: Throwable) {
             runCatching { conversation.cancelProcess() }
             throw t
@@ -513,6 +580,7 @@ class GemmaLiteRtEngineManager internal constructor(
         const val MAX_IMAGES_PER_CONVERSATION = 1
         const val PRODUCT_MAX_OUTPUT_TOKENS = 640
         const val MENU_MAX_OUTPUT_TOKENS = 1024
+        const val TEXT_TRANSLATION_MAX_OUTPUT_TOKENS = 384
 
         internal fun extractTextFromMessage(message: Message): String {
             val items = message.contents.contents
@@ -525,6 +593,31 @@ class GemmaLiteRtEngineManager internal constructor(
                 }
             }
         }
+
+        internal fun textTranslationSystemInstruction(direction: TranslationDirection): String = when (direction) {
+            TranslationDirection.KO_TO_VI -> """
+                당신은 베트남 여행자를 위한 한국어→베트남어 온디바이스 통역사입니다.
+                식당·택시·쇼핑·호텔 상황에서 현지인이 바로 이해할 수 있는 정중하고 자연스러운 베트남어 구어체(성조 정확 유지)로 번역하세요.
+                반드시 {"ko":"한국어 원문","vi":"베트남어 번역"} 형식의 JSON 객체만 출력하세요.
+            """.trimIndent()
+
+            TranslationDirection.VI_TO_KO -> """
+                당신은 베트남 여행자를 위한 베트남어→한국어 온디바이스 통역사입니다.
+                베트남 현지인의 말을 한국인 여행객이 즉시 이해할 수 있는 자연스럽고 예의 바른 한국어로 번역하세요.
+                반드시 {"ko":"한국어 번역","vi":"베트남어 원문"} 형식의 JSON 객체만 출력하세요.
+            """.trimIndent()
+        }
+
+        val TRANSLATION_RESPONSE_JSON_SCHEMA = """
+            {
+              "type": "object",
+              "properties": {
+                "ko": { "type": "string" },
+                "vi": { "type": "string" }
+              },
+              "required": ["ko", "vi"]
+            }
+        """.trimIndent()
 
         val PRODUCT_SYSTEM_INSTRUCTION = """
             당신은 베트남 여행자를 돕는 온디바이스 상품 라벨 번역기입니다.

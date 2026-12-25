@@ -87,18 +87,21 @@ internal fun resolveTopEngineBadge(
 
     MainHomeTab.VOICE_TRANSLATOR -> {
         val decision = HybridModeRouter.decideVoicePipeline(mode, isOnline, hasUpstageApiKey)
+        val isGemmaReady = gemmaState is GemmaModelLoadState.InstalledIdle ||
+            gemmaState is GemmaModelLoadState.Ready ||
+            gemmaState is GemmaModelLoadState.Inferring
         when {
             mode == TranslationMode.OFFLINE_ON_DEVICE -> EngineStatusBadge(
-                label = "ML Kit · 온디바이스 번역",
-                tone = TdsBadgeTone.NEUTRAL
+                label = "Gemma 4 · 온디바이스 번역",
+                tone = if (isGemmaReady) TdsBadgeTone.SUCCESS else TdsBadgeTone.WARNING
             )
             decision.pipeline == VoicePipeline.SOLAR_CLOUD_STT -> EngineStatusBadge(
                 label = "Upstage Solar · ${solarModel.shortBadge}",
                 tone = TdsBadgeTone.PRIMARY
             )
             else -> EngineStatusBadge(
-                label = "자동 폴백 · 온디바이스 번역",
-                tone = TdsBadgeTone.WARNING
+                label = "자동 폴백 · Gemma 4 번역",
+                tone = if (isGemmaReady) TdsBadgeTone.WARNING else TdsBadgeTone.DANGER
             )
         }
     }

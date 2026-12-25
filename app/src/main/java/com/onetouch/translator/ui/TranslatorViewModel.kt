@@ -13,7 +13,6 @@ import com.onetouch.translator.data.SettingsRepository
 import com.onetouch.translator.data.SharedPreferencesStorage
 import com.onetouch.translator.data.TranslationHistoryStore
 import com.onetouch.translator.model.HybridModeRouter
-import com.onetouch.translator.model.MlKitModelState
 import com.onetouch.translator.model.SolarModel
 import com.onetouch.translator.model.TranslationDirection
 import com.onetouch.translator.model.TranslationEngine
@@ -28,8 +27,8 @@ import com.onetouch.translator.network.NetworkConnectivityMonitor
 import com.onetouch.translator.network.TranslationException
 import com.onetouch.translator.network.UpstageSolarTranslatorClient
 import com.onetouch.translator.offline.OnDeviceSpeechRecognizerManager
-import com.onetouch.translator.offline.OnDeviceTranslationManager
 import com.onetouch.translator.tts.VietnameseTtsManager
+import com.onetouch.translator.vision.GemmaRuntimeRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -93,8 +92,8 @@ sealed interface TranslatorUiState {
 
 /**
  * Coordinates 0-click voice recognition (Android SpeechRecognizer), hybrid Upstage Solar /
- * ML Kit routing with zero-respeak auto-fallback, bidirectional TTS playback, persistent
- * settings, and translation history.
+ * Gemma 4 E4B on-device routing with zero-respeak auto-fallback, bidirectional TTS playback,
+ * persistent settings, and translation history.
  */
 class TranslatorViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
@@ -112,7 +111,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
     private val networkMonitor = NetworkConnectivityMonitor(appContext)
     private val speechRecognizerManager = OnDeviceSpeechRecognizerManager(appContext)
-    private val onDeviceTranslator = OnDeviceTranslationManager()
+    private val gemmaRuntime = GemmaRuntimeRepository.getInstance(appContext)
     private val solarClient = UpstageSolarTranslatorClient(
         apiKeyProvider = { settingsRepository.resolveEffectiveApiKey() },
         modelProvider = { settingsRepository.settings.value.solarModel }
@@ -125,7 +124,6 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     val settings: StateFlow<AppSettings> = settingsRepository.settings
     val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
     val isWifi: StateFlow<Boolean> = networkMonitor.isWifi
-    val modelState: StateFlow<MlKitModelState> = onDeviceTranslator.modelState
     val ttsReadiness: StateFlow<TtsReadiness> = ttsManager.ttsReadiness
     val historyEntries: StateFlow<List<TranslationHistoryEntry>> = historyStore.entries
     val isSpeaking: StateFlow<Boolean> = ttsManager.isSpeaking
@@ -159,11 +157,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     fun refreshExternalStatuses() {
         networkMonitor.refresh()
         ttsManager.refreshVoiceStatus()
-        viewModelScope.launch {
-            if (onDeviceTranslator.modelState.value !is MlKitModelState.Downloading) {
-                onDeviceTranslator.refreshModelStatus()
-            }
-        }
+        gemmaRuntime.refreshModelStatus()
     }
 
     fun startNewRecording(forceRestart: Boolean = false, forceOnDeviceOnce: Boolean = false) {
@@ -187,7 +181,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
             )
         }
 
-        val pipeline = route?.pipeline ?: VoicePipeline.ON_DEVICE_STT_MLKIT
+        val pipeline = route?.pipeline ?: VoicePipeline.ON_DEVICE_STT_GEMMA
         val preferOfflineStt = route?.preferOfflineStt ?: true
         val isAutoFallback = route?.isAutoFallback ?: true
 
@@ -450,19 +444,6 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         ttsManager.setSpeechRate(rate)
     }
 
-    fun downloadOfflineModels(requireWifi: Boolean = true) {
-        if (onDeviceTranslator.modelState.value is MlKitModelState.Downloading) return
-        viewModelScope.launch {
-            onDeviceTranslator.downloadModels(requireWifi = requireWifi)
-        }
-    }
-
-    fun deleteOfflineModels() {
-        viewModelScope.launch {
-            onDeviceTranslator.deleteModels()
-        }
-    }
-
     fun onPermissionDenied() {
         stopMicCaptureOnly()
         _uiState.value = TranslatorUiState.Error(
@@ -494,7 +475,6 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         speechRecognizerManager.cancelAndDestroy()
         ttsManager.shutdown()
         networkMonitor.unregister()
-        onDeviceTranslator.close()
         super.onCleared()
     }
 
@@ -584,14 +564,14 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                                         solarModel = selectedModel,
                                         previewText = cleaned
                                     )
-                                    val offlineResult = onDeviceTranslator.translate(cleaned, direction)
+                                    val (offlineResult, backend) = gemmaRuntime.translateTextOnDevice(cleaned, direction)
                                     publishResult(
                                         sourceText = direction.extractSourceText(offlineResult.ko, offlineResult.vi)
                                             .ifBlank { cleaned },
                                         targetText = direction.extractTargetText(offlineResult.ko, offlineResult.vi),
                                         direction = direction,
                                         engine = TranslationEngine.ON_DEVICE,
-                                        solarModelLabel = null,
+                                        solarModelLabel = backend.badgeLabel,
                                         isAutoFallback = true
                                     )
                                 } catch (offlineErr: CancellationException) {
@@ -637,14 +617,14 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
                     TranslationEngine.ON_DEVICE,
                     TranslationEngine.PHRASEBOOK -> {
-                        val offlineResult = onDeviceTranslator.translate(cleaned, direction)
+                        val (offlineResult, backend) = gemmaRuntime.translateTextOnDevice(cleaned, direction)
                         publishResult(
                             sourceText = direction.extractSourceText(offlineResult.ko, offlineResult.vi)
                                 .ifBlank { cleaned },
                             targetText = direction.extractTargetText(offlineResult.ko, offlineResult.vi),
                             direction = direction,
                             engine = TranslationEngine.ON_DEVICE,
-                            solarModelLabel = null,
+                            solarModelLabel = backend.badgeLabel,
                             isAutoFallback = initialAutoFallback || currentSettings.translationMode == TranslationMode.AUTO
                         )
                     }
@@ -699,7 +679,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     ): TranslatorUiState.Error {
         val hasText = !preservedText.isNullOrBlank()
         return TranslatorUiState.Error(
-            message = exception.message ?: "온디바이스 처리 중 오류가 발생했습니다.",
+            message = exception.message ?: "Gemma 4 온디바이스 번역 중 오류가 발생했습니다.",
             kind = exception.kind,
             canRetry = hasText,
             recognizedPreview = preservedText,
@@ -709,7 +689,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
             offerVoicePackSettings = exception.kind == TranslationErrorKind.STT_VOICE_PACK_MISSING,
             offerModelDownloadSettings = exception.kind == TranslationErrorKind.MODEL_NOT_DOWNLOADED,
             fallbackHint = if (hasText && exception.kind == TranslationErrorKind.MODEL_NOT_DOWNLOADED) {
-                "인식된 문장은 보관되어 있습니다. 설정에서 온디바이스 모델을 내려받은 뒤 '재전송'을 누르면 바로 번역됩니다."
+                "인식된 문장은 보관되어 있습니다. 설정에서 Gemma 4 E4B 모델을 다운로드하거나 불러온 뒤 '인식된 문장 다시 번역하기'를 누르면 바로 번역됩니다."
             } else {
                 null
             }
