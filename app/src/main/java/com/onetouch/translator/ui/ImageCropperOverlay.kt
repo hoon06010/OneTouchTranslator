@@ -142,46 +142,31 @@ internal fun ImageCropperOverlay(
             .background(TdsColors.darkViewport)
             .safeDrawingPadding()
     ) {
-        // TDS white header bar
+        // Core TDS #8: Top Navigation Bar with back/close action & resolution badge
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(TdsColors.white)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = CropVector,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = title,
-                        color = TdsColors.grey900,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold
+            com.onetouch.translator.ui.theme.TdsNavigation(
+                title = title,
+                showBrandLogo = false,
+                withBackButton = true,
+                onBackClick = onCancel,
+                applyStatusBarsPadding = false,
+                rightAccessory = {
+                    TdsBadge(
+                        text = pixelPreview,
+                        tone = TdsBadgeTone.PRIMARY,
+                        size = com.onetouch.translator.ui.theme.TdsBadgeSize.XSMALL
                     )
                 }
-                TdsBadge(
-                    text = pixelPreview,
-                    tone = if (accentColor == TdsColors.orange600) TdsBadgeTone.WARNING else TdsBadgeTone.PRIMARY
-                )
-            }
-            Spacer(modifier = Modifier.height(4.dp))
+            )
             Text(
                 text = subtitle,
-                color = TdsColors.grey700,
-                fontSize = 12.sp
+                color = TdsColors.grey600,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp)
             )
         }
 
@@ -335,52 +320,47 @@ internal fun ImageCropperOverlay(
             }
         }
 
-        // TDS white bottom control sheet
+        // Core TDS #3: BottomCTA.Single with topAccessory crop tools
         Column(modifier = Modifier.fillMaxWidth().background(TdsColors.white)) {
             HorizontalDivider(color = TdsColors.grey200)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TdsButton(
-                        text = "90° 회전",
-                        onClick = onRotate90,
-                        size = TdsButtonSize.MEDIUM,
-                        variant = TdsButtonVariant.OUTLINE_NEUTRAL,
-                        leadingIcon = RotateRightVector,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TdsButton(
-                        text = "전체 영역",
-                        onClick = { cropRect = NormalizedRect.FULL },
-                        size = TdsButtonSize.MEDIUM,
-                        variant = TdsButtonVariant.WEAK_NEUTRAL,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TdsButton(
-                        text = "취소",
-                        onClick = onCancel,
-                        size = TdsButtonSize.MEDIUM,
-                        variant = TdsButtonVariant.WEAK_DANGER,
-                        modifier = Modifier.weight(0.9f)
-                    )
+            com.onetouch.translator.ui.theme.TdsBottomCTASingle(
+                text = confirmLabel,
+                onClick = { onConfirmCrop(cropRect.clamp()) },
+                leadingIcon = CheckVector,
+                background = com.onetouch.translator.ui.theme.TdsBottomCTABackground.NONE,
+                topAccessory = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TdsButton(
+                            text = "90° 회전",
+                            onClick = onRotate90,
+                            size = TdsButtonSize.MEDIUM,
+                            color = com.onetouch.translator.ui.theme.TdsButtonColor.DARK,
+                            style = com.onetouch.translator.ui.theme.TdsButtonStyle.WEAK,
+                            leadingIcon = RotateRightVector,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TdsButton(
+                            text = "전체 선택",
+                            onClick = { cropRect = NormalizedRect.FULL },
+                            size = TdsButtonSize.MEDIUM,
+                            color = com.onetouch.translator.ui.theme.TdsButtonColor.DARK,
+                            style = com.onetouch.translator.ui.theme.TdsButtonStyle.WEAK,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TdsButton(
+                            text = "닫기",
+                            onClick = onCancel,
+                            size = TdsButtonSize.MEDIUM,
+                            color = com.onetouch.translator.ui.theme.TdsButtonColor.DARK,
+                            style = com.onetouch.translator.ui.theme.TdsButtonStyle.WEAK,
+                            modifier = Modifier.weight(0.85f)
+                        )
+                    }
                 }
-
-                TdsButton(
-                    text = confirmLabel,
-                    onClick = { onConfirmCrop(cropRect.clamp()) },
-                    size = TdsButtonSize.XLARGE,
-                    variant = TdsButtonVariant.FILL_PRIMARY,
-                    leadingIcon = CheckVector,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+            )
         }
     }
 }

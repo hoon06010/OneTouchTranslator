@@ -790,3 +790,129 @@ internal val SendTranslateVector: ImageVector by lazy {
         }
     }.build()
 }
+
+internal val ChevronRightVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ChevronRightVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.1f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(9.5f, 6f)
+            lineTo(15.5f, 12f)
+            lineTo(9.5f, 18f)
+        }
+    }.build()
+}
+
+internal val ChevronLeftVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ChevronLeftVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(15f, 5.5f)
+            lineTo(8.5f, 12f)
+            lineTo(15f, 18.5f)
+        }
+    }.build()
+}
+
+internal val ChevronDownVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ChevronDownVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.1f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(6.5f, 9.5f)
+            lineTo(12f, 15f)
+            lineTo(17.5f, 9.5f)
+        }
+    }.build()
+}
+
+internal val MoreHorizVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "MoreHorizVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(fill = SolidColor(Color.White)) {
+            moveTo(6f, 10.25f)
+            curveTo(6.97f, 10.25f, 7.75f, 11.03f, 7.75f, 12f)
+            curveTo(7.75f, 12.97f, 6.97f, 13.75f, 6f, 13.75f)
+            curveTo(5.03f, 13.75f, 4.25f, 12.97f, 4.25f, 12f)
+            curveTo(4.25f, 11.03f, 5.03f, 10.25f, 6f, 10.25f)
+            close()
+            moveTo(12f, 10.25f)
+            curveTo(12.97f, 10.25f, 13.75f, 11.03f, 13.75f, 12f)
+            curveTo(13.75f, 12.97f, 12.97f, 13.75f, 12f, 13.75f)
+            curveTo(11.03f, 13.75f, 10.25f, 12.97f, 10.25f, 12f)
+            curveTo(10.25f, 11.03f, 11.03f, 10.25f, 12f, 10.25f)
+            close()
+            moveTo(18f, 10.25f)
+            curveTo(18.97f, 10.25f, 19.75f, 11.03f, 19.75f, 12f)
+            curveTo(19.75f, 12.97f, 18.97f, 13.75f, 18f, 13.75f)
+            curveTo(17.03f, 13.75f, 16.25f, 12.97f, 16.25f, 12f)
+            curveTo(16.25f, 11.03f, 17.03f, 10.25f, 18f, 10.25f)
+            close()
+        }
+    }.build()
+}
+
+internal val TranslateBrandVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "TranslateBrandVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.1f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(4f, 6.5f)
+            horizontalLineTo(13.5f)
+            moveTo(8.75f, 4f)
+            verticalLineTo(6.5f)
+            moveTo(6f, 6.5f)
+            curveTo(6.5f, 10.2f, 8.8f, 13f, 12.5f, 14.5f)
+            moveTo(11.5f, 6.5f)
+            curveTo(10.8f, 10f, 8.4f, 12.8f, 4.8f, 14.5f)
+            moveTo(13.5f, 19.5f)
+            lineTo(16.75f, 11f)
+            lineTo(20f, 19.5f)
+            moveTo(14.6f, 17f)
+            horizontalLineTo(18.9f)
+        }
+    }.build()
+}
+

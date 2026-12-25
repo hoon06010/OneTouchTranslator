@@ -19,15 +19,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -48,18 +48,38 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.onetouch.translator.ui.theme.TdsAssetIcon
+import com.onetouch.translator.ui.theme.TdsAssetSize
 import com.onetouch.translator.ui.theme.TdsBadge
+import com.onetouch.translator.ui.theme.TdsBadgeColor
+import com.onetouch.translator.ui.theme.TdsBadgeSize
 import com.onetouch.translator.ui.theme.TdsBadgeTone
+import com.onetouch.translator.ui.theme.TdsBorder
+import com.onetouch.translator.ui.theme.TdsBorderVariant
+import com.onetouch.translator.ui.theme.TdsBottomCTADouble
+import com.onetouch.translator.ui.theme.TdsBottomCTASingle
 import com.onetouch.translator.ui.theme.TdsButton
+import com.onetouch.translator.ui.theme.TdsButtonColor
 import com.onetouch.translator.ui.theme.TdsButtonSize
-import com.onetouch.translator.ui.theme.TdsButtonVariant
+import com.onetouch.translator.ui.theme.TdsButtonStyle
 import com.onetouch.translator.ui.theme.TdsCard
 import com.onetouch.translator.ui.theme.TdsColors
-import com.onetouch.translator.ui.theme.TdsFilterChip
+import com.onetouch.translator.ui.theme.TdsIconButtonVariant
+import com.onetouch.translator.ui.theme.TdsListHeader
+import com.onetouch.translator.ui.theme.TdsListRow
+import com.onetouch.translator.ui.theme.TdsListRowBorder
+import com.onetouch.translator.ui.theme.TdsListRowIconButton
+import com.onetouch.translator.ui.theme.TdsListRowTexts
+import com.onetouch.translator.ui.theme.TdsListRowVerticalPadding
+import com.onetouch.translator.ui.theme.TdsParagraph
 import com.onetouch.translator.ui.theme.TdsRadius
+import com.onetouch.translator.ui.theme.TdsTab
+import com.onetouch.translator.ui.theme.TdsTabItemData
+import com.onetouch.translator.ui.theme.TdsTabSize
+import com.onetouch.translator.ui.theme.TdsTop
+import com.onetouch.translator.ui.theme.TdsTypographyToken
 import com.onetouch.translator.ui.theme.tdsTextFieldColors
 import com.onetouch.translator.vision.MenuBillItem
 import com.onetouch.translator.vision.MenuBillSummary
@@ -68,9 +88,8 @@ import java.util.Locale
 import kotlin.math.roundToLong
 
 /**
- * Mode 2 UI: Hybrid Menu Auto-Calculator.
- * - Online: Gemini Vision (`gemini-2.5-flash`) full JSON extraction (`1536px`, JPEG 80%).
- * - Offline fallback: Guidance toast + region crop + Gemma 4 E4B cumulative extraction (`+ 메뉴 더 찍기`).
+ * Mode 2 UI: Hybrid Menu Auto-Calculator built with official Apps in Toss TDS components:
+ * `Top`, `Tab` (fluid category underline tabs), `ListHeader`, `ListRow`, `Border`, and `BottomCTA`.
  */
 @Composable
 internal fun MenuCalculatorContent(
@@ -99,104 +118,30 @@ internal fun MenuCalculatorContent(
 
     val summary = state.billSummary
     val onlineReady = isOnline && hasGeminiApiKey
-    val modeLabel = when {
-        onlineReady -> "온라인 · Gemini Vision 전체 메뉴 자동 추출"
-        !isOnline -> "오프라인 · Gemma 4 온디바이스 크롭 누적 추출"
-        else -> "Gemma 4 온디바이스 크롭 추출 모드 (API 키·인터넷 불필요)"
+    val modeTitle = when {
+        onlineReady -> "Gemini Vision 전체 메뉴 자동 추출"
+        !isOnline -> "Gemma 4 온디바이스 크롭 추출"
+        else -> "Gemma 4 온디바이스 크롭 모드 (API 키 불필요)"
     }
-    val modeTone = if (onlineReady) TdsBadgeTone.SUCCESS else TdsBadgeTone.WARNING
+    val modeSubtitle = when {
+        onlineReady -> "메뉴판 전체를 찍으면 한국어 이름과 가격을 한 번에 정리해요."
+        !isOnline -> "3~5개 메뉴씩 잘라 찍으면 목록에 차례대로 추가할 수 있어요."
+        else -> "설정에서 Gemini API 키를 등록하면 전체 메뉴 자동 인식도 쓸 수 있어요."
+    }
+    val modeTone = if (onlineReady) TdsBadgeTone.PRIMARY else TdsBadgeTone.WARNING
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Hybrid routing status + quick add actions
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            TdsCard(
-                modifier = Modifier.fillMaxWidth(),
-                containerColor = if (onlineReady) TdsColors.green50 else TdsColors.yellow50,
-                borderColor = if (onlineReady) TdsColors.green500.copy(alpha = 0.35f) else TdsColors.yellow500.copy(alpha = 0.65f),
-                cornerRadius = TdsRadius.md,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                onClick = onOpenSettings
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(if (onlineReady) TdsColors.green500 else TdsColors.yellow500)
-                        )
-                        Text(
-                            text = modeLabel,
-                            color = if (onlineReady) TdsColors.green600 else TdsColors.orange600,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Text(
-                        text = "설정",
-                        color = TdsColors.grey600,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TdsButton(
-                    text = if (state.items.isEmpty()) "메뉴판 촬영하기" else "+ 메뉴 더 찍기",
-                    onClick = onAddMenuCamera,
-                    enabled = !state.isParsing,
-                    size = TdsButtonSize.MEDIUM,
-                    variant = TdsButtonVariant.FILL_PRIMARY,
-                    leadingIcon = CameraVector,
-                    modifier = Modifier.weight(1.35f)
-                )
-
-                TdsButton(
-                    text = "갤러리 추가",
-                    onClick = onAddMenuGallery,
-                    enabled = !state.isParsing,
-                    size = TdsButtonSize.MEDIUM,
-                    variant = TdsButtonVariant.WEAK_PRIMARY,
-                    leadingIcon = ImageGalleryVector,
-                    modifier = Modifier.weight(1f)
-                )
-
-                if (state.items.isNotEmpty()) {
-                    TdsButton(
-                        text = "비우기",
-                        onClick = onClearAll,
-                        enabled = !state.isParsing,
-                        size = TdsButtonSize.MEDIUM,
-                        variant = TdsButtonVariant.WEAK_DANGER
-                    )
-                }
-            }
-
-            if (state.isParsing) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(TdsColors.white)
+    ) {
+        if (state.isParsing) {
+            Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
                 TdsCard(
                     modifier = Modifier.fillMaxWidth(),
-                    borderColor = TdsColors.blue100,
+                    containerColor = TdsColors.blue50,
                     cornerRadius = TdsRadius.md,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -207,33 +152,33 @@ internal fun MenuCalculatorContent(
                             strokeWidth = 2.5.dp,
                             color = TdsColors.blue500
                         )
-                        Text(
+                        TdsParagraph(
                             text = state.parsingStatusText.ifBlank { "메뉴판을 분석하고 있어요..." },
-                            color = TdsColors.grey900,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
+                            typography = TdsTypographyToken.T7,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TdsColors.blue700
                         )
                     }
                 }
             }
+        }
 
-            state.errorBanner?.let { banner ->
+        state.errorBanner?.let { banner ->
+            Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
                 TdsCard(
                     modifier = Modifier.fillMaxWidth(),
                     containerColor = TdsColors.red50,
-                    borderColor = TdsColors.red600.copy(alpha = 0.4f),
                     cornerRadius = TdsRadius.md,
-                    contentPadding = PaddingValues(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+                    contentPadding = PaddingValues(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
+                        TdsParagraph(
                             text = banner,
+                            typography = TdsTypographyToken.T7,
                             color = TdsColors.grey900,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(onClick = onDismissError, modifier = Modifier.size(36.dp)) {
+                        IconButton(onClick = onDismissError, modifier = Modifier.size(34.dp)) {
                             Icon(
                                 imageVector = CloseVector,
                                 contentDescription = "닫기",
@@ -247,110 +192,221 @@ internal fun MenuCalculatorContent(
         }
 
         if (state.items.isEmpty()) {
-            Box(
+            Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                contentAlignment = Alignment.Center
+                    .verticalScroll(rememberScrollState())
             ) {
-                TdsCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(TdsColors.green50),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = ReceiptVector,
-                            contentDescription = null,
-                            tint = TdsColors.green500,
-                            modifier = Modifier.size(30.dp)
+                TdsTop(
+                    title = "베트남어 메뉴판을 찍으면\n주문서와 계산서를 만들어요",
+                    titleTypography = TdsTypographyToken.T3,
+                    upperGap = 18.dp,
+                    lowerGap = 14.dp,
+                    upper = {
+                        TdsAssetIcon(
+                            icon = ReceiptVector,
+                            tint = TdsColors.blue500,
+                            backgroundColor = TdsColors.blue50,
+                            size = TdsAssetSize.LARGE
+                        )
+                    },
+                    subtitleTopBadges = {
+                        TdsBadge(
+                            text = if (onlineReady) "온라인 전체 추출 준비됨" else "오프라인 크롭 추출 가능",
+                            tone = modeTone
+                        )
+                    },
+                    subtitleBottom = "원화 환산 금액과 직원에게 바로 보여줄 베트남어 주문서를 자동으로 준비해요."
+                )
+
+                TdsBorder(variant = TdsBorderVariant.HEIGHT16)
+
+                TdsListHeader(
+                    description = "인식 방식",
+                    title = "상황에 맞게 메뉴를 추가할 수 있어요"
+                )
+
+                TdsListRow(
+                    left = {
+                        TdsAssetIcon(
+                            icon = CpuGpuVector,
+                            tint = if (onlineReady) TdsColors.blue500 else TdsColors.orange600,
+                            backgroundColor = if (onlineReady) TdsColors.blue50 else TdsColors.yellow50,
+                            size = TdsAssetSize.SMALL
+                        )
+                    },
+                    contents = {
+                        TdsListRowTexts(
+                            top = modeTitle,
+                            bottom = modeSubtitle,
+                            topTypography = TdsTypographyToken.T6
+                        )
+                    },
+                    withArrow = true,
+                    onClick = onOpenSettings
+                )
+
+                TdsListRow(
+                    border = TdsListRowBorder.INDENTED,
+                    left = {
+                        TdsAssetIcon(
+                            icon = CropVector,
+                            tint = TdsColors.grey800,
+                            backgroundColor = TdsColors.grey100,
+                            size = TdsAssetSize.SMALL
+                        )
+                    },
+                    contents = {
+                        TdsListRowTexts(
+                            top = "오프라인 크롭으로 3~5개만 찍기",
+                            bottom = "데이터가 느릴 때도 Gemma 4로 정확하게 읽을 수 있어요",
+                            topTypography = TdsTypographyToken.T6
+                        )
+                    },
+                    disabled = state.isParsing,
+                    withArrow = true,
+                    onClick = onForceOfflineCropCamera
+                )
+            }
+
+            TdsBottomCTADouble(
+                leftWeight = 0.85f,
+                rightWeight = 1.4f,
+                leftButton = { mod ->
+                    TdsButton(
+                        text = "갤러리",
+                        onClick = onAddMenuGallery,
+                        enabled = !state.isParsing,
+                        size = TdsButtonSize.XLARGE,
+                        color = TdsButtonColor.DARK,
+                        style = TdsButtonStyle.WEAK,
+                        leadingIcon = ImageGalleryVector,
+                        modifier = mod
+                    )
+                },
+                rightButton = { mod ->
+                    TdsButton(
+                        text = "메뉴판 촬영하기",
+                        onClick = onAddMenuCamera,
+                        enabled = !state.isParsing,
+                        size = TdsButtonSize.XLARGE,
+                        color = TdsButtonColor.PRIMARY,
+                        style = TdsButtonStyle.FILL,
+                        leadingIcon = CameraVector,
+                        modifier = mod
+                    )
+                }
+            )
+        } else {
+            // Populated menu list header with quick add / clear actions
+            TdsListHeader(
+                description = modeTitle,
+                title = "인식된 메뉴 ${state.items.size}개",
+                horizontalPadding = 20.dp,
+                rightContent = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TdsButton(
+                            text = "+ 더 찍기",
+                            onClick = onAddMenuCamera,
+                            enabled = !state.isParsing,
+                            size = TdsButtonSize.SMALL,
+                            color = TdsButtonColor.PRIMARY,
+                            style = TdsButtonStyle.WEAK
+                        )
+                        TdsButton(
+                            text = "갤러리",
+                            onClick = onAddMenuGallery,
+                            enabled = !state.isParsing,
+                            size = TdsButtonSize.SMALL,
+                            color = TdsButtonColor.DARK,
+                            style = TdsButtonStyle.WEAK
+                        )
+                        TdsButton(
+                            text = "비우기",
+                            onClick = onClearAll,
+                            enabled = !state.isParsing,
+                            size = TdsButtonSize.SMALL,
+                            color = TdsButtonColor.DANGER,
+                            style = TdsButtonStyle.WEAK
                         )
                     }
-                    TdsBadge(
-                        text = if (onlineReady) "Gemini Vision 준비됨" else "Gemma 4 온디바이스 크롭 모드",
-                        tone = modeTone
+                }
+            )
+
+            // Core TDS #10: Fluid Underline Tab for category & selected-order filtering
+            val tabEntries = remember(state.categories, summary.selectedItemCount) {
+                buildList {
+                    add(
+                        TdsTabItemData(
+                            label = "담은 메뉴 ${summary.selectedItemCount}",
+                            redBean = summary.hasReviewNeededInSelection
+                        )
                     )
-                    Text(
-                        text = "메뉴판 자동 계산서",
-                        color = TdsColors.grey900,
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "API 키나 인터넷 없이도 Gemma 4 온디바이스 모델만으로 영역을 크롭해 3~5개씩 누적 추출할 수 있어요. (온라인 + Gemini 키 설정 시 전체 자동 추출)",
-                        color = TdsColors.grey700,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    TdsButton(
-                        text = "Gemma 4 온디바이스 크롭으로 3~5개 찍기",
-                        onClick = onForceOfflineCropCamera,
-                        enabled = !state.isParsing,
-                        size = TdsButtonSize.MEDIUM,
-                        variant = TdsButtonVariant.WEAK_WARNING,
-                        leadingIcon = CropVector
-                    )
+                    state.categories.forEach { cat ->
+                        add(TdsTabItemData(label = cat))
+                    }
                 }
             }
-        } else {
-            // In-screen filter row (visually separated from the fixed bottom 3-tab Navigation Bar).
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(bottom = 6.dp)
-            ) {
-                item(key = "filter_selected") {
-                    TdsFilterChip(
-                        label = "담은 메뉴 ${summary.selectedItemCount}",
-                        selected = state.showSelectedOnly,
-                        tone = TdsBadgeTone.SUCCESS,
-                        onClick = onToggleSelectedOnly
-                    )
-                }
-                items(state.categories, key = { "cat_$it" }) { category ->
-                    TdsFilterChip(
-                        label = category,
-                        selected = !state.showSelectedOnly && state.selectedCategory == category,
-                        tone = TdsBadgeTone.PRIMARY,
-                        onClick = { onSelectCategory(category) }
-                    )
-                }
+            val selectedTabIndex = if (state.showSelectedOnly) {
+                0
+            } else {
+                val catIdx = state.categories.indexOf(state.selectedCategory)
+                if (catIdx >= 0) catIdx + 1 else 1.coerceAtMost(tabEntries.lastIndex)
             }
+
+            TdsTab(
+                items = tabEntries,
+                selectedIndex = selectedTabIndex,
+                size = TdsTabSize.SMALL,
+                fluid = true,
+                horizontalPadding = 20.dp,
+                onSelect = { index ->
+                    if (index == 0) {
+                        if (!state.showSelectedOnly) {
+                            onToggleSelectedOnly()
+                        }
+                    } else {
+                        val category = state.categories.getOrNull(index - 1) ?: return@TdsTab
+                        if (state.showSelectedOnly) {
+                            onToggleSelectedOnly()
+                        }
+                        onSelectCategory(category)
+                    }
+                }
+            )
 
             val visibleItems = state.filteredItems
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .fillMaxWidth()
             ) {
                 if (visibleItems.isEmpty()) {
                     item {
-                        Text(
-                            text = "선택한 필터에 해당하는 메뉴가 없어요.",
-                            color = TdsColors.grey500,
-                            fontSize = 14.sp,
-                            textAlign = TextAlign.Center,
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 32.dp)
-                        )
+                                .padding(vertical = 48.dp, horizontal = 24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            TdsParagraph(
+                                text = if (state.showSelectedOnly) {
+                                    "아직 담은 메뉴가 없어요. + 버튼을 눌러 담아보세요."
+                                } else {
+                                    "선택한 분류에 해당하는 메뉴가 없어요."
+                                },
+                                typography = TdsTypographyToken.T6,
+                                color = TdsColors.grey500,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 } else {
-                    items(visibleItems, key = { it.id }) { item ->
-                        MenuItemCard(
+                    itemsIndexed(visibleItems, key = { _, it -> it.id }) { index, item ->
+                        MenuItemListRow(
                             item = item,
+                            showIndentedBorder = index > 0,
                             currency = state.currency,
                             krwPer1000Vnd = state.krwPer1000Vnd,
                             onIncrement = { onIncrement(item.id) },
@@ -363,12 +419,11 @@ internal fun MenuCalculatorContent(
                         )
                     }
                 }
-                item { Spacer(modifier = Modifier.height(6.dp)) }
+                item { Spacer(modifier = Modifier.height(8.dp)) }
             }
-        }
 
-        if (state.items.isNotEmpty()) {
-            StickyBillSummaryBar(
+            // Core TDS #3: BottomCTA.Single with topAccessory bill summary
+            StickyBillSummaryCTA(
                 summary = summary,
                 onOpenBillSheet = { showBillSheet = true }
             )
@@ -411,8 +466,9 @@ internal fun MenuCalculatorContent(
 }
 
 @Composable
-private fun MenuItemCard(
+private fun MenuItemListRow(
     item: MenuBillItem,
+    showIndentedBorder: Boolean,
     currency: String,
     krwPer1000Vnd: Double,
     onIncrement: () -> Unit,
@@ -428,109 +484,99 @@ private fun MenuItemCard(
         0L
     }
 
-    TdsCard(
-        modifier = Modifier.fillMaxWidth(),
-        containerColor = if (isSelected) TdsColors.blue50.copy(alpha = 0.45f) else TdsColors.white,
-        borderColor = when {
-            isSelected -> TdsColors.blue500
-            item.needsReview -> TdsColors.yellow500
-            else -> TdsColors.grey200
-        },
-        borderWidth = if (isSelected) 1.5.dp else 1.dp,
-        cornerRadius = TdsRadius.lg,
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TdsBadge(text = item.category, tone = TdsBadgeTone.PRIMARY)
-                if (item.needsReview) {
-                    TdsBadge(text = "가격 확인", tone = TdsBadgeTone.WARNING)
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onSpeakOriginal,
-                    modifier = Modifier.size(36.dp)
+    TdsListRow(
+        border = if (showIndentedBorder) TdsListRowBorder.INDENTED else TdsListRowBorder.NONE,
+        containerColor = if (isSelected) TdsColors.blue50.copy(alpha = 0.4f) else TdsColors.white,
+        verticalPadding = TdsListRowVerticalPadding.LARGE,
+        contents = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = VolumeUpVector,
-                        contentDescription = "베트남어 발음 듣기",
-                        tint = TdsColors.blue500,
-                        modifier = Modifier.size(18.dp)
+                    TdsBadge(
+                        text = item.category,
+                        color = TdsBadgeColor.ELEPHANT,
+                        size = TdsBadgeSize.XSMALL
                     )
+                    if (item.needsReview) {
+                        TdsBadge(
+                            text = "가격 확인",
+                            color = TdsBadgeColor.YELLOW,
+                            size = TdsBadgeSize.XSMALL
+                        )
+                    }
                 }
-                IconButton(
-                    onClick = onSendToTranslator,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = SendTranslateVector,
-                        contentDescription = "번역 탭으로 보내기",
-                        tint = TdsColors.green600,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onEdit,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = EditVector,
-                        contentDescription = "항목 수정",
-                        tint = TdsColors.grey600,
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-            }
-        }
 
-        Text(
-            text = item.translatedName,
-            color = TdsColors.grey900,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = item.originalName,
-            color = TdsColors.grey700,
-            fontSize = 13.sp
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = if (item.price > 0L) {
-                        "${formatNumber(item.price)} $currency"
-                    } else {
-                        "가격 확인 필요"
-                    },
-                    color = if (item.price > 0L) TdsColors.grey900 else TdsColors.orange600,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold
+                TdsParagraph(
+                    text = item.translatedName,
+                    typography = TdsTypographyToken.T5,
+                    fontWeight = FontWeight.Bold,
+                    color = TdsColors.grey900
                 )
-                if (krwApprox > 0L) {
-                    Text(
-                        text = "약 ${formatNumber(krwApprox)}원",
-                        color = TdsColors.green600,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
+
+                TdsParagraph(
+                    text = item.originalName,
+                    typography = TdsTypographyToken.T7,
+                    color = TdsColors.grey600
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TdsParagraph(
+                        text = if (item.price > 0L) {
+                            "${formatNumber(item.price)} $currency"
+                        } else {
+                            "가격 확인 필요"
+                        },
+                        typography = TdsTypographyToken.T6,
+                        fontWeight = FontWeight.Bold,
+                        color = if (item.price > 0L) TdsColors.grey900 else TdsColors.orange600
+                    )
+                    if (krwApprox > 0L) {
+                        TdsParagraph(
+                            text = "약 ${formatNumber(krwApprox)}원",
+                            typography = TdsTypographyToken.T7,
+                            fontWeight = FontWeight.Medium,
+                            color = TdsColors.blue600
+                        )
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TdsListRowIconButton(
+                        icon = VolumeUpVector,
+                        contentDescription = "베트남어 발음 듣기",
+                        onClick = onSpeakOriginal,
+                        variant = TdsIconButtonVariant.CLEAR,
+                        tint = TdsColors.grey600,
+                        iconSize = 16.dp
+                    )
+                    TdsListRowIconButton(
+                        icon = SendTranslateVector,
+                        contentDescription = "번역 탭으로 보내기",
+                        onClick = onSendToTranslator,
+                        variant = TdsIconButtonVariant.CLEAR,
+                        tint = TdsColors.grey600,
+                        iconSize = 16.dp
+                    )
+                    TdsListRowIconButton(
+                        icon = EditVector,
+                        contentDescription = "항목 수정",
+                        onClick = onEdit,
+                        variant = TdsIconButtonVariant.CLEAR,
+                        tint = TdsColors.grey600,
+                        iconSize = 15.dp
                     )
                 }
             }
-
-            // Quantity stepper with generous touch targets
+        },
+        right = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -538,7 +584,7 @@ private fun MenuItemCard(
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .size(36.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(if (item.quantity > 0) TdsColors.white else TdsColors.grey100)
                         .border(1.dp, TdsColors.grey200, CircleShape)
@@ -549,7 +595,7 @@ private fun MenuItemCard(
                         imageVector = MinusVector,
                         contentDescription = "수량 줄이기",
                         tint = if (item.quantity > 0) TdsColors.grey900 else TdsColors.grey400,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                 }
 
@@ -558,14 +604,14 @@ private fun MenuItemCard(
                     color = if (item.quantity > 0) TdsColors.blue600 else TdsColors.grey600,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.width(24.dp),
+                    modifier = Modifier.width(22.dp),
                     textAlign = TextAlign.Center
                 )
 
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .size(36.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(TdsColors.blue500)
                         .clickable(onClick = onIncrement),
@@ -575,72 +621,77 @@ private fun MenuItemCard(
                         imageVector = PlusVector,
                         contentDescription = "수량 늘리기",
                         tint = TdsColors.white,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                 }
             }
         }
-    }
+    )
 }
 
 @Composable
-private fun StickyBillSummaryBar(
+private fun StickyBillSummaryCTA(
     summary: MenuBillSummary,
     onOpenBillSheet: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(TdsColors.white)
-    ) {
-        HorizontalDivider(thickness = 1.dp, color = TdsColors.grey200)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+    Column(modifier = Modifier.fillMaxWidth().background(TdsColors.white)) {
+        TdsBorder(variant = TdsBorderVariant.FULL)
+        TdsBottomCTASingle(
+            text = if (summary.totalQuantity > 0) {
+                "주문서 · 계산서 보기 (${summary.totalQuantity}개)"
+            } else {
+                "메뉴를 담아 주세요"
+            },
+            onClick = onOpenBillSheet,
+            enabled = summary.totalQuantity > 0,
+            leadingIcon = ReceiptVector,
+            topAccessory = {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "총 ${summary.totalQuantity}개 담았어요",
-                        color = TdsColors.grey700,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (summary.hasReviewNeededInSelection) {
-                        TdsBadge(text = "가격 확인", tone = TdsBadgeTone.WARNING)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TdsParagraph(
+                            text = "선택 합계",
+                            typography = TdsTypographyToken.T7,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TdsColors.grey600
+                        )
+                        if (summary.hasReviewNeededInSelection) {
+                            TdsBadge(
+                                text = "가격 확인 포함",
+                                color = TdsBadgeColor.YELLOW,
+                                size = TdsBadgeSize.XSMALL
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (summary.estimatedKrw > 0L) {
+                            TdsParagraph(
+                                text = "약 ${formatNumber(summary.estimatedKrw)}원",
+                                typography = TdsTypographyToken.T7,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TdsColors.blue600
+                            )
+                        }
+                        TdsParagraph(
+                            text = "${formatNumber(summary.totalPriceVnd)} ${summary.currency}",
+                            typography = TdsTypographyToken.T5,
+                            fontWeight = FontWeight.Bold,
+                            color = TdsColors.grey900
+                        )
                     }
                 }
-                Text(
-                    text = "${formatNumber(summary.totalPriceVnd)} ${summary.currency}",
-                    color = TdsColors.grey900,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                if (summary.estimatedKrw > 0L) {
-                    Text(
-                        text = "예상 약 ${formatNumber(summary.estimatedKrw)}원",
-                        color = TdsColors.green600,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
             }
-
-            TdsButton(
-                text = "주문·계산서 보기",
-                onClick = onOpenBillSheet,
-                enabled = summary.totalQuantity > 0,
-                size = TdsButtonSize.LARGE,
-                variant = TdsButtonVariant.FILL_PRIMARY,
-                leadingIcon = ReceiptVector
-            )
-        }
+        )
     }
 }
 
@@ -658,21 +709,28 @@ private fun EditMenuItemDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = TdsColors.white,
+        shape = RoundedCornerShape(TdsRadius.sheet),
         titleContentColor = TdsColors.grey900,
         textContentColor = TdsColors.grey700,
-        title = { Text(text = "메뉴 항목 수정", fontWeight = FontWeight.Bold) },
+        title = {
+            TdsParagraph(
+                text = "메뉴 정보 수정",
+                typography = TdsTypographyToken.T4,
+                fontWeight = FontWeight.Bold
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
+                TdsParagraph(
                     text = "원문: ${item.originalName}",
-                    color = TdsColors.blue600,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
+                    typography = TdsTypographyToken.T7,
+                    fontWeight = FontWeight.Medium,
+                    color = TdsColors.blue600
                 )
                 OutlinedTextField(
                     value = nameDraft,
                     onValueChange = { nameDraft = it },
-                    label = { Text("한국어 메뉴명") },
+                    label = { Text("한국어 메뉴 이름") },
                     singleLine = true,
                     colors = tdsTextFieldColors(),
                     shape = RoundedCornerShape(TdsRadius.md)
@@ -680,10 +738,10 @@ private fun EditMenuItemDialog(
                 OutlinedTextField(
                     value = priceDraft,
                     onValueChange = { input -> priceDraft = input.filter { it.isDigit() } },
-                    label = { Text("가격 ($currency 정수)") },
+                    label = { Text("가격 ($currency 숫자)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    colors = tdsTextFieldColors(focusedBorderColor = TdsColors.green500),
+                    colors = tdsTextFieldColors(),
                     shape = RoundedCornerShape(TdsRadius.md)
                 )
             }
@@ -696,16 +754,18 @@ private fun EditMenuItemDialog(
                     onSave(nameDraft, parsedPrice)
                 },
                 size = TdsButtonSize.MEDIUM,
-                variant = TdsButtonVariant.FILL_PRIMARY
+                color = TdsButtonColor.PRIMARY,
+                style = TdsButtonStyle.FILL
             )
         },
         dismissButton = {
+            // Apps in Toss UX Writing Guide: Dialog left button uses "닫기" rather than "취소".
             Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onDismiss) {
+                    Text("닫기", color = TdsColors.grey600, fontWeight = FontWeight.SemiBold)
+                }
                 TextButton(onClick = onDelete) {
                     Text("삭제", color = TdsColors.red600, fontWeight = FontWeight.SemiBold)
-                }
-                TextButton(onClick = onDismiss) {
-                    Text("취소", color = TdsColors.grey600, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -747,24 +807,24 @@ private fun OrderBillBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = TdsColors.white,
-        contentColor = TdsColors.grey900
+        contentColor = TdsColors.grey900,
+        shape = RoundedCornerShape(topStart = TdsRadius.sheet, topEnd = TdsRadius.sheet)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(bottom = 16.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "주문서 & 자동 계산서",
-                    color = TdsColors.grey900,
-                    fontSize = 19.sp,
+                TdsParagraph(
+                    text = "주문서 · 자동 계산서",
+                    typography = TdsTypographyToken.T4,
                     fontWeight = FontWeight.Bold
                 )
                 IconButton(onClick = onDismiss) {
@@ -772,201 +832,228 @@ private fun OrderBillBottomSheet(
                 }
             }
 
-            // Show-to-staff Vietnamese card with 180° flip
-            TdsCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer { rotationZ = rotation },
-                containerColor = TdsColors.blue50,
-                borderColor = TdsColors.blue500.copy(alpha = 0.5f),
-                borderWidth = 1.5.dp,
-                cornerRadius = TdsRadius.lg,
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "Cho tôi gọi món: (직원에게 보여주세요)",
-                    color = TdsColors.blue700,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                selectedItems.forEach { item ->
-                    Text(
-                        text = "• ${item.originalName}  × ${item.quantity}",
-                        color = TdsColors.grey900,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Show-to-staff Vietnamese order card with 180° flip
+            Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+                TdsCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer { rotationZ = rotation },
+                    containerColor = TdsColors.blue50,
+                    cornerRadius = TdsRadius.lg,
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TdsParagraph(
+                        text = "Cho tôi gọi món: (직원에게 보여주세요)",
+                        typography = TdsTypographyToken.T7,
+                        fontWeight = FontWeight.Bold,
+                        color = TdsColors.blue700
                     )
+                    selectedItems.forEach { item ->
+                        TdsParagraph(
+                            text = "• ${item.originalName}  × ${item.quantity}",
+                            typography = TdsTypographyToken.T5,
+                            fontWeight = FontWeight.Bold,
+                            color = TdsColors.grey900
+                        )
+                    }
                 }
             }
 
+            Spacer(modifier = Modifier.height(10.dp))
+
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 TdsButton(
                     text = "베트남어 주문 읽기",
                     onClick = { onSpeakOrder(vietnameseOrderText) },
                     size = TdsButtonSize.MEDIUM,
-                    variant = TdsButtonVariant.FILL_PRIMARY,
+                    color = TdsButtonColor.PRIMARY,
+                    style = TdsButtonStyle.FILL,
                     leadingIcon = VolumeUpVector,
                     modifier = Modifier.weight(1.3f)
                 )
                 TdsButton(
-                    text = if (isFlipped) "원래대로" else "180°",
+                    text = if (isFlipped) "원래대로" else "180° 뒤집기",
                     onClick = { isFlipped = !isFlipped },
                     size = TdsButtonSize.MEDIUM,
-                    variant = if (isFlipped) TdsButtonVariant.WEAK_WARNING else TdsButtonVariant.OUTLINE_NEUTRAL,
+                    color = if (isFlipped) TdsButtonColor.PRIMARY else TdsButtonColor.DARK,
+                    style = TdsButtonStyle.WEAK,
                     leadingIcon = FlipVector,
-                    modifier = Modifier.weight(0.9f)
+                    modifier = Modifier.weight(1f)
                 )
             }
 
             if (orderTranslationDraft != null) {
-                TdsButton(
-                    text = "주문 문구 번역 탭으로 보내기",
-                    onClick = { onSendOrderToTranslator(orderTranslationDraft) },
-                    size = TdsButtonSize.MEDIUM,
-                    variant = TdsButtonVariant.WEAK_PRIMARY,
-                    leadingIcon = SendTranslateVector,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+                    TdsButton(
+                        text = "주문 문구 번역 탭으로 보내기",
+                        onClick = { onSendOrderToTranslator(orderTranslationDraft) },
+                        size = TdsButtonSize.MEDIUM,
+                        color = TdsButtonColor.PRIMARY,
+                        style = TdsButtonStyle.WEAK,
+                        leadingIcon = SendTranslateVector,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
 
-            HorizontalDivider(color = TdsColors.grey200)
+            Spacer(modifier = Modifier.height(12.dp))
+            TdsBorder(variant = TdsBorderVariant.HEIGHT16, height = 10.dp)
 
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 160.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .heightIn(max = 150.dp)
             ) {
-                items(selectedItems, key = { "bill_${it.id}" }) { item ->
+                itemsIndexed(selectedItems, key = { _, it -> "bill_${it.id}" }) { index, item ->
+                    TdsListRow(
+                        border = if (index > 0) TdsListRowBorder.INDENTED else TdsListRowBorder.NONE,
+                        verticalPadding = TdsListRowVerticalPadding.SMALL,
+                        contents = {
+                            TdsParagraph(
+                                text = "${item.translatedName} × ${item.quantity}",
+                                typography = TdsTypographyToken.T7,
+                                color = TdsColors.grey700
+                            )
+                        },
+                        right = {
+                            TdsParagraph(
+                                text = "${formatNumber(item.price * item.quantity)} ${summary.currency}",
+                                typography = TdsTypographyToken.T7,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TdsColors.grey900
+                            )
+                        }
+                    )
+                }
+            }
+
+            TdsBorder(variant = TdsBorderVariant.PADDING24)
+
+            TdsListRow(
+                verticalPadding = TdsListRowVerticalPadding.MEDIUM,
+                contents = {
+                    TdsParagraph(
+                        text = "총 합계",
+                        typography = TdsTypographyToken.T5,
+                        fontWeight = FontWeight.Bold,
+                        color = TdsColors.grey900
+                    )
+                },
+                right = {
+                    TdsListRowTexts(
+                        top = "${formatNumber(summary.totalPriceVnd)} ${summary.currency}",
+                        bottom = if (summary.estimatedKrw > 0L) "약 ${formatNumber(summary.estimatedKrw)}원" else null,
+                        topTypography = TdsTypographyToken.T4,
+                        topWeight = FontWeight.Bold,
+                        topColor = TdsColors.blue600,
+                        bottomColor = TdsColors.grey600,
+                        alignEnd = true
+                    )
+                }
+            )
+
+            // 1/N Dutch-pay row using TDS ListRow
+            TdsListRow(
+                containerColor = TdsColors.grey50,
+                verticalPadding = TdsListRowVerticalPadding.MEDIUM,
+                contents = {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = "${item.translatedName} × ${item.quantity}",
-                            color = TdsColors.grey700,
-                            fontSize = 13.sp,
-                            modifier = Modifier.weight(1f)
+                        TdsParagraph(
+                            text = "1/N 나눠 내기",
+                            typography = TdsTypographyToken.T7,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TdsColors.grey800
                         )
-                        Text(
-                            text = "${formatNumber(item.price * item.quantity)} ${summary.currency}",
-                            color = TdsColors.grey900,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(TdsColors.white)
+                                .border(1.dp, TdsColors.grey200, CircleShape)
+                                .clickable(enabled = summary.splitCount > 1) {
+                                    onSetSplitCount(summary.splitCount - 1)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = MinusVector,
+                                contentDescription = "인원 줄이기",
+                                tint = if (summary.splitCount > 1) TdsColors.grey900 else TdsColors.grey400,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                        TdsParagraph(
+                            text = "${summary.splitCount}명",
+                            typography = TdsTypographyToken.T6,
+                            fontWeight = FontWeight.Bold,
+                            color = TdsColors.blue600
                         )
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(TdsColors.white)
+                                .border(1.dp, TdsColors.grey200, CircleShape)
+                                .clickable { onSetSplitCount(summary.splitCount + 1) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = PlusVector,
+                                contentDescription = "인원 늘리기",
+                                tint = TdsColors.grey900,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
                     }
-                }
-            }
-
-            HorizontalDivider(color = TdsColors.grey200)
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(text = "총 합계", color = TdsColors.grey900, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "${formatNumber(summary.totalPriceVnd)} ${summary.currency}",
-                        color = TdsColors.blue600,
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.Bold
+                },
+                right = {
+                    TdsListRowTexts(
+                        top = "1인 ${formatNumber(summary.perPersonVnd)} ${summary.currency}",
+                        bottom = if (summary.perPersonKrw > 0L) "약 ${formatNumber(summary.perPersonKrw)}원" else null,
+                        topTypography = TdsTypographyToken.T7,
+                        topWeight = FontWeight.Bold,
+                        alignEnd = true
                     )
-                    if (summary.estimatedKrw > 0L) {
-                        Text(
-                            text = "약 ${formatNumber(summary.estimatedKrw)}원",
-                            color = TdsColors.green600,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
                 }
-            }
+            )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(TdsRadius.md))
-                    .background(TdsColors.grey100)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(text = "1/N 더치페이", color = TdsColors.grey700, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(TdsColors.white)
-                            .border(1.dp, TdsColors.grey200, CircleShape)
-                            .clickable(enabled = summary.splitCount > 1) {
-                                onSetSplitCount(summary.splitCount - 1)
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = MinusVector,
-                            contentDescription = "인원 감소",
-                            tint = if (summary.splitCount > 1) TdsColors.grey900 else TdsColors.grey400,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                    Text(
-                        text = "${summary.splitCount}명",
-                        color = TdsColors.blue600,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
+            Spacer(modifier = Modifier.height(10.dp))
+
+            TdsBottomCTADouble(
+                leftWeight = 1f,
+                rightWeight = 1.15f,
+                leftButton = { mod ->
+                    TdsButton(
+                        text = "담은 수량 비우기",
+                        onClick = onResetQuantities,
+                        size = TdsButtonSize.LARGE,
+                        color = TdsButtonColor.DANGER,
+                        style = TdsButtonStyle.WEAK,
+                        modifier = mod
                     )
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(TdsColors.white)
-                            .border(1.dp, TdsColors.grey200, CircleShape)
-                            .clickable { onSetSplitCount(summary.splitCount + 1) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = PlusVector,
-                            contentDescription = "인원 증가",
-                            tint = TdsColors.grey900,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
-
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "1인 ${formatNumber(summary.perPersonVnd)} ${summary.currency}",
-                        color = TdsColors.grey900,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
+                },
+                rightButton = { mod ->
+                    TdsButton(
+                        text = "닫기",
+                        onClick = onDismiss,
+                        size = TdsButtonSize.LARGE,
+                        color = TdsButtonColor.DARK,
+                        style = TdsButtonStyle.WEAK,
+                        modifier = mod
                     )
-                    if (summary.perPersonKrw > 0L) {
-                        Text(
-                            text = "약 ${formatNumber(summary.perPersonKrw)}원",
-                            color = TdsColors.grey600,
-                            fontSize = 11.sp
-                        )
-                    }
                 }
-            }
-
-            TdsButton(
-                text = "선택 수량 초기화하기",
-                onClick = onResetQuantities,
-                size = TdsButtonSize.MEDIUM,
-                variant = TdsButtonVariant.WEAK_DANGER,
-                modifier = Modifier.fillMaxWidth()
             )
         }
     }

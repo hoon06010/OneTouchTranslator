@@ -185,74 +185,48 @@ internal fun CameraCaptureOverlay(
                 .safeDrawingPadding(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top bar
-            Row(
+            // Core TDS #8: Dark-theme Navigation Bar for camera overlay
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.6f))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .background(Color.Black.copy(alpha = 0.58f))
             ) {
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = CloseVector,
-                        contentDescription = "카메라 닫기",
-                        tint = TdsColors.white
-                    )
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = title,
-                        color = TdsColors.white,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = subtitle,
-                        color = TdsColors.grey200,
-                        fontSize = 11.sp,
-                        textAlign = TextAlign.Center
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(TdsRadius.pill))
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(TdsRadius.pill))
-                        .clickable {
-                            flashMode = when (flashMode) {
-                                ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_ON
-                                ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_OFF
-                                else -> ImageCapture.FLASH_MODE_AUTO
-                            }
-                        }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = FlashVector,
-                        contentDescription = flashLabel,
-                        tint = if (flashMode == ImageCapture.FLASH_MODE_ON) TdsColors.yellow500 else TdsColors.white,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = when (flashMode) {
-                            ImageCapture.FLASH_MODE_ON -> "ON"
-                            ImageCapture.FLASH_MODE_OFF -> "OFF"
-                            else -> "AUTO"
-                        },
-                        color = if (flashMode == ImageCapture.FLASH_MODE_ON) TdsColors.yellow500 else TdsColors.white,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                com.onetouch.translator.ui.theme.TdsNavigation(
+                    title = title,
+                    showBrandLogo = false,
+                    withBackButton = true,
+                    onBackClick = onDismiss,
+                    theme = com.onetouch.translator.ui.theme.TdsNavigationTheme.DARK,
+                    transparentBackground = true,
+                    applyStatusBarsPadding = false,
+                    rightAccessory = {
+                        TdsButton(
+                            text = when (flashMode) {
+                                ImageCapture.FLASH_MODE_ON -> "플래시 켜짐"
+                                ImageCapture.FLASH_MODE_OFF -> "플래시 꺼짐"
+                                else -> "플래시 자동"
+                            },
+                            onClick = {
+                                flashMode = when (flashMode) {
+                                    ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_ON
+                                    ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_OFF
+                                    else -> ImageCapture.FLASH_MODE_AUTO
+                                }
+                            },
+                            size = TdsButtonSize.SMALL,
+                            color = com.onetouch.translator.ui.theme.TdsButtonColor.LIGHT,
+                            style = com.onetouch.translator.ui.theme.TdsButtonStyle.WEAK,
+                            leadingIcon = FlashVector,
+                            contentDescription = flashLabel
+                        )
+                    }
+                )
+                Text(
+                    text = subtitle,
+                    color = TdsColors.grey200,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp)
+                )
             }
 
             // Center subtle framing guide
@@ -301,14 +275,16 @@ internal fun CameraCaptureOverlay(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TdsBadge(
-                            text = "촬영됨 ${capturedUris.size}장",
-                            tone = TdsBadgeTone.SUCCESS
+                            text = "${capturedUris.size}장 찍었어요",
+                            color = com.onetouch.translator.ui.theme.TdsBadgeColor.BLUE,
+                            variant = com.onetouch.translator.ui.theme.TdsBadgeVariant.FILL
                         )
                         TdsButton(
-                            text = "완료 (${capturedUris.size}장 분석)",
+                            text = "${capturedUris.size}장 분석하기",
                             onClick = { onCapturedUris(capturedUris.toList()) },
                             size = TdsButtonSize.MEDIUM,
-                            variant = TdsButtonVariant.FILL_SUCCESS,
+                            color = com.onetouch.translator.ui.theme.TdsButtonColor.PRIMARY,
+                            style = com.onetouch.translator.ui.theme.TdsButtonStyle.FILL,
                             leadingIcon = CheckVector
                         )
                     }
@@ -367,12 +343,12 @@ internal fun CameraCaptureOverlay(
                         ) {
                             Icon(
                                 imageVector = DeleteVector,
-                                contentDescription = "마지막 사진 취소",
-                                tint = TdsColors.yellow500,
+                                contentDescription = "방금 사진 지우기",
+                                tint = TdsColors.grey200,
                                 modifier = Modifier.size(24.dp)
                             )
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text(text = "취소", color = TdsColors.yellow500, fontSize = 11.sp)
+                            Text(text = "지우기", color = TdsColors.grey200, fontSize = 11.sp)
                         }
                     } else {
                         Spacer(modifier = Modifier.width(56.dp))

@@ -58,6 +58,46 @@ class TdsAndNavigationUxTest {
     }
 
     @Test
+    fun tdsCore11ComponentTokens_matchAppsInTossDesignSystem() {
+        // Foundation Typography t1 - t7
+        assertEquals(30f, com.onetouch.translator.ui.theme.TdsTypographyToken.T1.fontSize.value, 0.01f)
+        assertEquals(40f, com.onetouch.translator.ui.theme.TdsTypographyToken.T1.lineHeight.value, 0.01f)
+        assertEquals(26f, com.onetouch.translator.ui.theme.TdsTypographyToken.T2.fontSize.value, 0.01f)
+        assertEquals(22f, com.onetouch.translator.ui.theme.TdsTypographyToken.T3.fontSize.value, 0.01f)
+        assertEquals(20f, com.onetouch.translator.ui.theme.TdsTypographyToken.T4.fontSize.value, 0.01f)
+        assertEquals(17f, com.onetouch.translator.ui.theme.TdsTypographyToken.T5.fontSize.value, 0.01f)
+        assertEquals(15f, com.onetouch.translator.ui.theme.TdsTypographyToken.T6.fontSize.value, 0.01f)
+        assertEquals(13f, com.onetouch.translator.ui.theme.TdsTypographyToken.T7.fontSize.value, 0.01f)
+
+        // ListRow official vertical (8/12/16/24) and horizontal (20/24) padding specs
+        assertEquals(8.dp, com.onetouch.translator.ui.theme.TdsListRowVerticalPadding.SMALL.dp)
+        assertEquals(12.dp, com.onetouch.translator.ui.theme.TdsListRowVerticalPadding.MEDIUM.dp)
+        assertEquals(16.dp, com.onetouch.translator.ui.theme.TdsListRowVerticalPadding.LARGE.dp)
+        assertEquals(24.dp, com.onetouch.translator.ui.theme.TdsListRowVerticalPadding.XLARGE.dp)
+        assertEquals(20.dp, com.onetouch.translator.ui.theme.TdsListRowHorizontalPadding.SMALL.dp)
+        assertEquals(24.dp, com.onetouch.translator.ui.theme.TdsListRowHorizontalPadding.MEDIUM.dp)
+
+        // Badge fill vs weak color pairs across all 6 TDS colors
+        val (blueFillBg, blueFillFg, _) = com.onetouch.translator.ui.theme.resolveBadgeColors(
+            com.onetouch.translator.ui.theme.TdsBadgeColor.BLUE,
+            com.onetouch.translator.ui.theme.TdsBadgeVariant.FILL
+        )
+        assertEquals(TdsColors.blue500, blueFillBg)
+        assertEquals(TdsColors.white, blueFillFg)
+
+        val (blueWeakBg, blueWeakFg, _) = com.onetouch.translator.ui.theme.resolveBadgeColors(
+            com.onetouch.translator.ui.theme.TdsBadgeColor.BLUE,
+            com.onetouch.translator.ui.theme.TdsBadgeVariant.WEAK
+        )
+        assertEquals(TdsColors.blue50, blueWeakBg)
+        assertEquals(TdsColors.blue700, blueWeakFg)
+
+        // Apps in Toss Consumer UX Guide §3: Floating Tabbar supports 2..5 tabs
+        assertTrue(MainHomeTab.entries.size in 2..5)
+        assertEquals(999.dp, com.onetouch.translator.ui.theme.TdsRadius.pill)
+    }
+
+    @Test
     fun mainHomeTabs_exposeShortKoreanLabelsInOrder() {
         assertEquals(
             listOf("상품 번역", "메뉴 계산서", "번역"),

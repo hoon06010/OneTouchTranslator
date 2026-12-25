@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
         } else {
             Toast.makeText(
                 this,
-                "카메라 권한이 필요합니다. 권한을 허용하거나 갤러리 선택을 이용해 주세요.",
+                "카메라 권한이 필요해요. 권한을 허용하거나 갤러리에서 사진을 골라 주세요.",
                 Toast.LENGTH_LONG
             ).show()
         }
