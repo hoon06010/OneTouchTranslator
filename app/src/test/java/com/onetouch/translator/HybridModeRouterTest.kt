@@ -37,7 +37,7 @@ class HybridModeRouterTest {
             isOnline = false,
             hasApiKey = true
         )
-        assertEquals(VoicePipeline.ON_DEVICE_STT_MLKIT, decision.pipeline)
+        assertEquals(VoicePipeline.ON_DEVICE_STT_GEMMA, decision.pipeline)
         assertEquals(TranslationEngine.ON_DEVICE, decision.primaryEngine)
         assertTrue(decision.preferOfflineStt)
         assertTrue(decision.isAutoFallback)
@@ -51,7 +51,7 @@ class HybridModeRouterTest {
             isOnline = true,
             hasApiKey = false
         )
-        assertEquals(VoicePipeline.ON_DEVICE_STT_MLKIT, decision.pipeline)
+        assertEquals(VoicePipeline.ON_DEVICE_STT_GEMMA, decision.pipeline)
         assertEquals(TranslationEngine.ON_DEVICE, decision.primaryEngine)
         assertFalse(decision.preferOfflineStt)
         assertTrue(decision.isAutoFallback)
@@ -87,7 +87,7 @@ class HybridModeRouterTest {
             isOnline = true,
             hasApiKey = true
         )
-        assertEquals(VoicePipeline.ON_DEVICE_STT_MLKIT, onlineDecision.pipeline)
+        assertEquals(VoicePipeline.ON_DEVICE_STT_GEMMA, onlineDecision.pipeline)
         assertTrue(onlineDecision.preferOfflineStt)
         assertFalse(onlineDecision.isAutoFallback)
 

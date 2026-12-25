@@ -177,7 +177,7 @@ class TdsAndNavigationUxTest {
         assertTrue(voiceSolarBadge.label.contains("Solar Mini 4.5"))
         assertEquals(TdsBadgeTone.PRIMARY, voiceSolarBadge.tone)
 
-        val voiceOfflineBadge = resolveTopEngineBadge(
+        val voiceOfflineUninstalledBadge = resolveTopEngineBadge(
             activeTab = MainHomeTab.VOICE_TRANSLATOR,
             isOnline = true,
             gemmaState = GemmaModelLoadState.NotInstalled,
@@ -186,8 +186,20 @@ class TdsAndNavigationUxTest {
             solarModel = SolarModel.SOLAR_PRO_4,
             hasUpstageApiKey = true
         )
-        assertTrue(voiceOfflineBadge.label.contains("ML Kit"))
-        assertEquals(TdsBadgeTone.NEUTRAL, voiceOfflineBadge.tone)
+        assertTrue(voiceOfflineUninstalledBadge.label.contains("Gemma 4"))
+        assertEquals(TdsBadgeTone.WARNING, voiceOfflineUninstalledBadge.tone)
+
+        val voiceOfflineReadyBadge = resolveTopEngineBadge(
+            activeTab = MainHomeTab.VOICE_TRANSLATOR,
+            isOnline = false,
+            gemmaState = GemmaModelLoadState.Ready(GemmaActiveBackend.GPU, "/tmp/model.litertlm"),
+            hasGeminiApiKey = false,
+            mode = TranslationMode.OFFLINE_ON_DEVICE,
+            solarModel = SolarModel.SOLAR_PRO_4,
+            hasUpstageApiKey = false
+        )
+        assertTrue(voiceOfflineReadyBadge.label.contains("Gemma 4"))
+        assertEquals(TdsBadgeTone.SUCCESS, voiceOfflineReadyBadge.tone)
     }
 
     @Test

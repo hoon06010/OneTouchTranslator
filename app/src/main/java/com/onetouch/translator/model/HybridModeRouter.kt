@@ -8,7 +8,7 @@ package com.onetouch.translator.model
  */
 enum class VoicePipeline {
     SOLAR_CLOUD_STT,
-    ON_DEVICE_STT_MLKIT
+    ON_DEVICE_STT_GEMMA
 }
 
 /**
@@ -65,7 +65,7 @@ object HybridModeRouter {
             )
 
             TranslationMode.OFFLINE_ON_DEVICE -> VoiceRouteDecision(
-                pipeline = VoicePipeline.ON_DEVICE_STT_MLKIT,
+                pipeline = VoicePipeline.ON_DEVICE_STT_GEMMA,
                 preferOfflineStt = true,
                 primaryEngine = TranslationEngine.ON_DEVICE,
                 allowOnDeviceFallback = false,
@@ -84,7 +84,7 @@ object HybridModeRouter {
                 )
 
                 !isOnline -> VoiceRouteDecision(
-                    pipeline = VoicePipeline.ON_DEVICE_STT_MLKIT,
+                    pipeline = VoicePipeline.ON_DEVICE_STT_GEMMA,
                     preferOfflineStt = true,
                     primaryEngine = TranslationEngine.ON_DEVICE,
                     allowOnDeviceFallback = false,
@@ -93,7 +93,7 @@ object HybridModeRouter {
                 )
 
                 else -> VoiceRouteDecision(
-                    pipeline = VoicePipeline.ON_DEVICE_STT_MLKIT,
+                    pipeline = VoicePipeline.ON_DEVICE_STT_GEMMA,
                     preferOfflineStt = false,
                     primaryEngine = TranslationEngine.ON_DEVICE,
                     allowOnDeviceFallback = false,
@@ -182,7 +182,7 @@ object HybridModeRouter {
 
         val bannerHint = when {
             fallbackModelMissing && hasRecognizedText ->
-                "인식된 문장은 안전하게 보관되어 있습니다. 설정에서 온디바이스 모델을 다운로드하거나 네트워크 복구 후 '재전송'을 눌러 주세요."
+                "인식된 문장은 안전하게 보관되어 있습니다. 설정에서 Gemma 4 온디바이스 모델을 준비하거나 네트워크 복구 후 '재전송'을 눌러 주세요."
 
             mode == TranslationMode.AUTO && hasRecognizedText && (
                 errorKind == TranslationErrorKind.OFFLINE ||

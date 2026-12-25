@@ -123,7 +123,6 @@ fun OneTouchTranslatorScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isWifi by viewModel.isWifi.collectAsStateWithLifecycle()
-    val modelState by viewModel.modelState.collectAsStateWithLifecycle()
     val ttsReadiness by viewModel.ttsReadiness.collectAsStateWithLifecycle()
     val historyEntries by viewModel.historyEntries.collectAsStateWithLifecycle()
     val isSpeaking by viewModel.isSpeaking.collectAsStateWithLifecycle()
@@ -491,7 +490,6 @@ fun OneTouchTranslatorScreen(
                 settings = settings,
                 isOnline = isOnline,
                 isWifi = isWifi,
-                modelState = modelState,
                 gemmaState = gemmaState,
                 partialGemmaBytes = partialGemmaBytes,
                 recoverableGemmaModel = recoverableGemmaModel,
@@ -514,8 +512,6 @@ fun OneTouchTranslatorScreen(
                 onToggleAutoRecord = viewModel::setAutoRecordOnLaunch,
                 onToggleAutoPlayTts = viewModel::setAutoPlayTts,
                 onSelectTtsRate = viewModel::setTtsSpeechRate,
-                onDownloadModels = viewModel::downloadOfflineModels,
-                onDeleteModels = viewModel::deleteOfflineModels,
                 onRefreshStatuses = {
                     viewModel.refreshExternalStatuses()
                     visionViewModel.refreshGemmaModelStatus()
@@ -1010,19 +1006,19 @@ private fun ListeningContent(
 
     val accentColor = when {
         state.speechDetected -> TdsColors.green500
-        state.activePipeline == VoicePipeline.ON_DEVICE_STT_MLKIT -> TdsColors.orange600
+        state.activePipeline == VoicePipeline.ON_DEVICE_STT_GEMMA -> TdsColors.orange600
         else -> TdsColors.blue500
     }
     val statusTone = when {
         state.speechDetected -> TdsBadgeTone.SUCCESS
-        state.activePipeline == VoicePipeline.ON_DEVICE_STT_MLKIT -> TdsBadgeTone.WARNING
+        state.activePipeline == VoicePipeline.ON_DEVICE_STT_GEMMA -> TdsBadgeTone.WARNING
         else -> TdsBadgeTone.PRIMARY
     }
 
     val pipelineBadge = when (state.activePipeline) {
         VoicePipeline.SOLAR_CLOUD_STT -> "음성인식 → Upstage Solar (온라인 번역)"
-        VoicePipeline.ON_DEVICE_STT_MLKIT ->
-            if (state.isAutoFallback) "온디바이스 자동 폴백 (ML Kit)" else "온디바이스 음성인식 (ML Kit)"
+        VoicePipeline.ON_DEVICE_STT_GEMMA ->
+            if (state.isAutoFallback) "온디바이스 자동 폴백 (Gemma 4)" else "온디바이스 음성인식 → Gemma 4 번역"
     }
 
     Column(
@@ -1169,12 +1165,12 @@ private fun TranslatingContent(
     val progressColor = if (state.engine == TranslationEngine.SOLAR) {
         TdsColors.blue500
     } else {
-        TdsColors.orange600
+        TdsColors.green500
     }
     val badgeText = if (state.engine == TranslationEngine.SOLAR) {
         "Upstage Solar · ${state.solarModel.shortBadge}"
     } else {
-        "${state.engine.badgeLabel} (ML Kit)"
+        "Gemma 4 E4B · 온디바이스 번역 중"
     }
     Column(
         modifier = Modifier
@@ -1240,7 +1236,7 @@ private fun ResultContent(
     val engineTone = engineBadgeTone(state.engine)
     val cardBorderColor = when (state.engine) {
         TranslationEngine.SOLAR -> TdsColors.blue100
-        TranslationEngine.ON_DEVICE -> TdsColors.yellow500.copy(alpha = 0.6f)
+        TranslationEngine.ON_DEVICE -> TdsColors.green500.copy(alpha = 0.45f)
         TranslationEngine.PHRASEBOOK -> TdsColors.green500.copy(alpha = 0.45f)
     }
     val rotationAngle by animateFloatAsState(
@@ -1265,8 +1261,12 @@ private fun ResultContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val engineBadgeText = when {
+                state.engine == TranslationEngine.SOLAR && !state.solarModelLabel.isNullOrBlank() ->
+                    "Upstage Solar · ${state.solarModelLabel}"
+                state.engine == TranslationEngine.ON_DEVICE && !state.solarModelLabel.isNullOrBlank() ->
+                    if (state.isAutoFallback) "Gemma 4 · ${state.solarModelLabel} (자동 폴백)"
+                    else "Gemma 4 · ${state.solarModelLabel}"
                 state.isAutoFallback -> "${state.engine.badgeLabel} (자동 폴백)"
-                !state.solarModelLabel.isNullOrBlank() -> "Upstage Solar · ${state.solarModelLabel}"
                 else -> state.engine.badgeLabel
             }
             TdsBadge(text = engineBadgeText, tone = engineTone)
@@ -1509,7 +1509,7 @@ private fun ErrorContent(
 
             if (state.offerOnDeviceVoiceRetry && !state.needsPermission) {
                 TdsButton(
-                    text = "온디바이스 음성으로 다시 말하기",
+                    text = "Gemma 4 온디바이스 음성으로 다시 말하기",
                     onClick = onStartOnDeviceVoice,
                     size = TdsButtonSize.LARGE,
                     variant = if (state.canRetry) TdsButtonVariant.WEAK_WARNING else TdsButtonVariant.FILL_SUCCESS,
@@ -1541,7 +1541,7 @@ private fun ErrorContent(
 
             if (state.offerModelDownloadSettings || state.offerApiKeySettings) {
                 TdsButton(
-                    text = if (state.offerModelDownloadSettings) "설정에서 오프라인 모델 다운로드" else "설정에서 API 키 확인",
+                    text = if (state.offerModelDownloadSettings) "설정에서 Gemma 4 온디바이스 모델 준비" else "설정에서 API 키 확인",
                     onClick = onOpenSettings,
                     size = TdsButtonSize.MEDIUM,
                     variant = TdsButtonVariant.WEAK_SUCCESS,

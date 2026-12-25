@@ -1,5 +1,6 @@
 package com.onetouch.translator.vision
 
+import com.onetouch.translator.model.TranslationDirection
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -20,7 +21,7 @@ class GemmaLiteRtEngineManagerTest {
 
     private class FakeConversation(
         val spec: LiteRtConversationSpec,
-        private val responder: (imageFilePath: String, userPrompt: String, responseJsonSchema: String?) -> String
+        private val responder: (imageFilePath: String?, userPrompt: String, responseJsonSchema: String?) -> String
     ) : LiteRtConversationHandle {
         var callCount = 0
         var cancelled = false
@@ -42,6 +43,21 @@ class GemmaLiteRtEngineManagerTest {
             }
             lastSchema = responseJsonSchema
             return responder(imageFilePath, userPrompt, responseJsonSchema)
+        }
+
+        override suspend fun streamTextReply(
+            userPrompt: String,
+            responseJsonSchema: String?
+        ): String {
+            check(!closed) { "Conversation already closed" }
+            callCount += 1
+            if (responseJsonSchema != null) {
+                require(spec.enableResponseFormat) {
+                    "response_format cannot be used unless enableResponseFormat=True was passed to ConversationConfig."
+                }
+            }
+            lastSchema = responseJsonSchema
+            return responder(null, userPrompt, responseJsonSchema)
         }
 
         override fun cancelProcess() {
@@ -286,5 +302,49 @@ class GemmaLiteRtEngineManagerTest {
         assertEquals(3_486_040_064L, GemmaModelFileManager.parseContentRangeTotal("bytes */3486040064"))
         assertEquals(-1L, GemmaModelFileManager.parseContentRangeTotal("bytes */*"))
         assertEquals(-1L, GemmaModelFileManager.parseContentRangeTotal(null))
+    }
+
+    @Test
+    fun translateText_parsesStructuredJsonAndFallsBackToPlainTextOnUnconstrainedRetry() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val createdEngines = mutableListOf<FakeEngine>()
+
+        val manager = GemmaLiteRtEngineManager(
+            cacheDirProvider = { tempFolder.root.absolutePath },
+            onStateChanged = {},
+            engineFactory = { spec ->
+                FakeEngine(spec) { convIndex, _, schema ->
+                    when (convIndex) {
+                        0 -> """{"ko":"고수는 빼 주세요.","vi":"Không bỏ rau mùi nhé."}"""
+                        1 -> {
+                            checkNotNull(schema)
+                            throw IllegalArgumentException("Constrained decoding failed")
+                        }
+                        else -> "한국어: 얼마예요?"
+                    }
+                }.also { createdEngines += it }
+            },
+            dispatcher = dispatcher
+        )
+
+        val (koToVi, backend1) = manager.translateText(
+            modelPath = "/models/gemma-4-E4B-it.litertlm",
+            inputText = "고수는 빼 주세요.",
+            direction = TranslationDirection.KO_TO_VI
+        )
+        assertEquals(GemmaActiveBackend.GPU, backend1)
+        assertEquals("고수는 빼 주세요.", koToVi.ko)
+        assertEquals("Không bỏ rau mùi nhé.", koToVi.vi)
+
+        val (viToKo, backend2) = manager.translateText(
+            modelPath = "/models/gemma-4-E4B-it.litertlm",
+            inputText = "Bao nhiêu tiền?",
+            direction = TranslationDirection.VI_TO_KO
+        )
+        assertEquals(GemmaActiveBackend.GPU, backend2)
+        assertEquals("얼마예요?", viToKo.ko)
+        assertEquals("Bao nhiêu tiền?", viToKo.vi)
+        assertEquals(1, createdEngines.size)
+        assertEquals(3, createdEngines.single().conversations.size)
     }
 }

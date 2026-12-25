@@ -1,5 +1,7 @@
 package com.onetouch.translator.vision
 
+import com.onetouch.translator.model.TranslationDirection
+import com.onetouch.translator.network.TranslationResult
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -157,6 +159,75 @@ object VisionOutputParsers {
             lenientJson.parseToJsonElement(candidateJson).jsonObject
         }.getOrNull() ?: return false
         return rootObj["items"] is JsonArray
+    }
+
+    /**
+     * Parses a Korean <-> Vietnamese text translation produced by on-device Gemma 4 E4B,
+     * supporting structured `{"ko":"...","vi":"..."}` JSON as well as plain-text fallback on unconstrained retry.
+     */
+    fun parseTextTranslationOrNull(
+        rawOutput: String,
+        sourceInput: String,
+        direction: TranslationDirection
+    ): TranslationResult? {
+        val cleanedSource = sourceInput.trim()
+        val trimmed = sanitizeModelOutput(rawOutput)
+        if (trimmed.isBlank()) return null
+
+        val candidateJson = extractJsonObject(trimmed)
+        if (candidateJson.startsWith("{")) {
+            val parsedObj = runCatching {
+                lenientJson.parseToJsonElement(candidateJson).jsonObject
+            }.getOrNull()
+
+            if (parsedObj != null) {
+                val koField = parsedObj.firstNonBlankString("ko", "korean", "한국어")
+                val viField = parsedObj.firstNonBlankString("vi", "vietnamese", "베트남어")
+                val genericTarget = parsedObj.firstNonBlankString("translation", "translated_text", "target")
+
+                return when (direction) {
+                    TranslationDirection.KO_TO_VI -> {
+                        val targetVi = viField.ifBlank { genericTarget }
+                        if (targetVi.isBlank()) null
+                        else TranslationResult(
+                            ko = koField.ifBlank { cleanedSource },
+                            vi = targetVi
+                        )
+                    }
+                    TranslationDirection.VI_TO_KO -> {
+                        val targetKo = koField.ifBlank { genericTarget }
+                        if (targetKo.isBlank()) null
+                        else TranslationResult(
+                            ko = targetKo,
+                            vi = viField.ifBlank { cleanedSource }
+                        )
+                    }
+                }
+            }
+            if (trimmed.startsWith("{") && !trimmed.contains('}')) {
+                return null
+            }
+        }
+
+        // Plain-text fallback when unconstrained decoding returns direct translated sentence(s).
+        val unfenced = trimmed
+            .removePrefix("```text")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val strippedPrefix = unfenced.replace(
+            Regex("^(?:베트남어\\s*번역|한국어\\s*번역|베트남어|한국어|번역|vietnamese|korean|translation)\\s*[:：-]\\s*", RegexOption.IGNORE_CASE),
+            ""
+        ).trim().removeSurrounding("\"")
+
+        if (strippedPrefix.isBlank() || strippedPrefix.startsWith("{")) {
+            return null
+        }
+
+        return when (direction) {
+            TranslationDirection.KO_TO_VI -> TranslationResult(ko = cleanedSource, vi = strippedPrefix)
+            TranslationDirection.VI_TO_KO -> TranslationResult(ko = strippedPrefix, vi = cleanedSource)
+        }
     }
 
     private fun parseLabeledProductFallback(text: String): ProductTranslationSummary {

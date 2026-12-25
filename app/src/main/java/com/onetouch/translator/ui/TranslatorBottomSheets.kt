@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.sp
 import com.onetouch.translator.BuildConfig
 import com.onetouch.translator.data.AppSettings
 import com.onetouch.translator.model.HybridModeRouter
-import com.onetouch.translator.model.MlKitModelState
 import com.onetouch.translator.model.PhraseCategory
 import com.onetouch.translator.model.SolarModel
 import com.onetouch.translator.model.TranslationDirection
@@ -107,11 +106,11 @@ internal fun TextInputBottomSheet(
     }
     val engineHint = when {
         decision.primaryEngine == TranslationEngine.SOLAR && decision.allowOnDeviceFallback ->
-            "Upstage Solar (${solarModel.shortBadge}) 우선 호출 · 실패 시 ML Kit 자동 폴백"
+            "Upstage Solar (${solarModel.shortBadge}) 우선 호출 · 실패 시 Gemma 4 온디바이스 자동 폴백"
         decision.primaryEngine == TranslationEngine.SOLAR ->
             "온라인 전용 (Upstage Solar · ${solarModel.shortBadge})"
         else ->
-            "온디바이스 ML Kit 오프라인 번역"
+            "온디바이스 Gemma 4 오프라인 번역 (한↔베)"
     }
 
     ModalBottomSheet(
@@ -161,12 +160,12 @@ internal fun TextInputBottomSheet(
                     text = if (decision.primaryEngine == TranslationEngine.SOLAR) {
                         "Upstage Solar · ${solarModel.shortBadge}"
                     } else {
-                        "ML Kit 온디바이스"
+                        "Gemma 4 온디바이스"
                     },
                     tone = if (decision.primaryEngine == TranslationEngine.SOLAR) {
                         TdsBadgeTone.PRIMARY
                     } else {
-                        TdsBadgeTone.WARNING
+                        TdsBadgeTone.SUCCESS
                     }
                 )
             }
@@ -537,7 +536,6 @@ internal fun SettingsBottomSheet(
     settings: AppSettings,
     isOnline: Boolean,
     isWifi: Boolean,
-    modelState: MlKitModelState,
     gemmaState: GemmaModelLoadState,
     partialGemmaBytes: Long = 0L,
     recoverableGemmaModel: RecoverableDownloadModel? = null,
@@ -560,8 +558,6 @@ internal fun SettingsBottomSheet(
     onToggleAutoRecord: (Boolean) -> Unit,
     onToggleAutoPlayTts: (Boolean) -> Unit,
     onSelectTtsRate: (TtsSpeechRate) -> Unit,
-    onDownloadModels: (requireWifi: Boolean) -> Unit,
-    onDeleteModels: () -> Unit,
     onRefreshStatuses: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -605,13 +601,13 @@ internal fun SettingsBottomSheet(
                 EngineRoleRow(
                     badge = "Upstage Solar (온라인 번역)",
                     tone = TdsBadgeTone.PRIMARY,
-                    description = "UPSTAGE_API_KEY 사용 · 번역 탭 음성/텍스트 번역 및 상품·메뉴 문구 재번역 (실패 시 ML Kit 폴백)"
+                    description = "UPSTAGE_API_KEY 사용 · 번역 탭 온라인 음성/텍스트 번역 (오프라인·오류 시 Gemma 4 온디바이스로 자동 전환)"
                 )
                 HorizontalDivider(color = TdsColors.grey200)
                 EngineRoleRow(
-                    badge = "Gemma 4 (온디바이스 VLM)",
+                    badge = "Gemma 4 (통합 온디바이스 VLM · 번역 엔진)",
                     tone = TdsBadgeTone.SUCCESS,
-                    description = "API 키·인터넷 없이 단독 동작 · 상품 사진 번역 기본 엔진 및 메뉴판 크롭 분석"
+                    description = "API 키·인터넷 없이 단독 동작 · 한↔베 음성/텍스트 번역, 상품 사진 번역, 메뉴판 크롭 분석 모두 담당"
                 )
                 HorizontalDivider(color = TdsColors.grey200)
                 EngineRoleRow(
@@ -1063,104 +1059,27 @@ internal fun SettingsBottomSheet(
                 )
             }
 
-            // 7. ML Kit Offline Translation Models
-            SettingsSectionCard(title = "온디바이스 번역 모델 (ML Kit · KO ↔ VI)") {
+            // 7. Offline TTS & STT Voice Packs
+            SettingsSectionCard(title = "오프라인 음성(TTS) / 음성인식(STT) 팩") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val (statusText, statusColor) = when (modelState) {
-                        MlKitModelState.Checking -> "상태를 확인하고 있어요..." to TdsColors.grey500
-                        MlKitModelState.NotDownloaded -> "미다운로드 (Wi-Fi에서 미리 받아두세요)" to TdsColors.orange600
-                        is MlKitModelState.Downloading ->
-                            (if (modelState.wifiOnly) "Wi-Fi에서 다운로드 중..." else "다운로드 중...") to TdsColors.blue600
-                        MlKitModelState.Ready -> "준비 완료 (오프라인 즉시 번역 가능)" to TdsColors.green600
-                        is MlKitModelState.Error -> "오류가 발생했어요" to TdsColors.red600
-                    }
                     Text(
-                        text = statusText,
-                        color = statusColor,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
+                        text = "기기의 한국어·베트남어 음성 데이터 상태",
+                        color = TdsColors.grey600,
+                        fontSize = 12.sp
                     )
                     TextButton(onClick = onRefreshStatuses) {
                         Text(
-                            text = "새로고침",
+                            text = "상태 새로고침",
                             color = TdsColors.blue600,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
-
-                when (modelState) {
-                    is MlKitModelState.Downloading -> {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(TdsRadius.sm))
-                                .background(TdsColors.white)
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.5.dp,
-                                color = TdsColors.blue500
-                            )
-                            Text(
-                                text = "한국어↔베트남어 모델을 내려받고 있어요. 약 1~3분 걸려요.",
-                                color = TdsColors.grey700,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-
-                    MlKitModelState.Ready -> {
-                        TdsButton(
-                            text = "다운로드된 모델 삭제",
-                            onClick = onDeleteModels,
-                            size = TdsButtonSize.MEDIUM,
-                            variant = TdsButtonVariant.WEAK_DANGER,
-                            leadingIcon = DeleteVector,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-
-                    else -> {
-                        if (modelState is MlKitModelState.Error) {
-                            Text(
-                                text = modelState.message,
-                                color = TdsColors.red600,
-                                fontSize = 12.sp
-                            )
-                        }
-                        TdsButton(
-                            text = "Wi-Fi에서 미리 다운로드",
-                            onClick = { onDownloadModels(true) },
-                            size = TdsButtonSize.MEDIUM,
-                            variant = TdsButtonVariant.FILL_SUCCESS,
-                            leadingIcon = DownloadVector,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        if (!isWifi && isOnline) {
-                            TdsButton(
-                                text = "모바일 데이터로 다운로드",
-                                onClick = { onDownloadModels(false) },
-                                size = TdsButtonSize.MEDIUM,
-                                variant = TdsButtonVariant.OUTLINE_NEUTRAL,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 8. Offline TTS & STT Voice Packs
-            SettingsSectionCard(title = "오프라인 음성(TTS) / 음성인식(STT) 팩") {
                 VoiceStatusRow(label = "베트남어 TTS", status = ttsReadiness.vietnamese)
                 VoiceStatusRow(label = "한국어 TTS", status = ttsReadiness.korean)
                 Row(
