@@ -4,7 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * Primary home modes exposed in the top mode switcher.
+ * Primary home modes exposed in the fixed bottom 3-tab navigation bar.
  */
 enum class MainHomeTab(
     val title: String,
@@ -19,7 +19,7 @@ enum class MainHomeTab(
         shortBadge = "하이브리드"
     ),
     VOICE_TRANSLATOR(
-        title = "음성 통역",
+        title = "번역",
         shortBadge = "한↔베"
     )
 }

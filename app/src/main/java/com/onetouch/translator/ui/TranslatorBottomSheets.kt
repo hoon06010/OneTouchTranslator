@@ -20,18 +20,16 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -50,6 +48,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,9 +69,16 @@ import com.onetouch.translator.model.TravelPhrasebook
 import com.onetouch.translator.model.TtsReadiness
 import com.onetouch.translator.model.TtsSpeechRate
 import com.onetouch.translator.model.VoicePackStatus
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.ui.text.input.KeyboardType
+import com.onetouch.translator.ui.theme.TdsBadge
+import com.onetouch.translator.ui.theme.TdsBadgeTone
+import com.onetouch.translator.ui.theme.TdsButton
+import com.onetouch.translator.ui.theme.TdsButtonSize
+import com.onetouch.translator.ui.theme.TdsButtonVariant
+import com.onetouch.translator.ui.theme.TdsCard
+import com.onetouch.translator.ui.theme.TdsColors
+import com.onetouch.translator.ui.theme.TdsFilterChip
+import com.onetouch.translator.ui.theme.TdsRadius
+import com.onetouch.translator.ui.theme.tdsTextFieldColors
 import com.onetouch.translator.vision.GemmaModelLoadState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -99,9 +105,9 @@ internal fun TextInputBottomSheet(
     }
     val engineHint = when {
         decision.primaryEngine == TranslationEngine.SOLAR && decision.allowOnDeviceFallback ->
-            "${solarModel.shortBadge} 우선 호출 (실패 시 온디바이스 자동 폴백)"
+            "Upstage Solar (${solarModel.shortBadge}) 우선 호출 · 실패 시 ML Kit 자동 폴백"
         decision.primaryEngine == TranslationEngine.SOLAR ->
-            "온라인 전용 (${solarModel.shortBadge})"
+            "온라인 전용 (Upstage Solar · ${solarModel.shortBadge})"
         else ->
             "온디바이스 ML Kit 오프라인 번역"
     }
@@ -109,8 +115,8 @@ internal fun TextInputBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SurfaceDark,
-        contentColor = TextPrimary
+        containerColor = TdsColors.white,
+        contentColor = TdsColors.grey900
     ) {
         Column(
             modifier = Modifier
@@ -119,7 +125,7 @@ internal fun TextInputBottomSheet(
                 .padding(bottom = 28.dp)
         ) {
             SheetHeader(title = "텍스트 직접 입력 번역", onDismiss = onDismiss)
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -128,8 +134,8 @@ internal fun TextInputBottomSheet(
             ) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(SurfaceHighlight)
+                        .clip(RoundedCornerShape(TdsRadius.pill))
+                        .background(TdsColors.grey100)
                         .clickable(onClick = onToggleDirection)
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -137,30 +143,36 @@ internal fun TextInputBottomSheet(
                 ) {
                     Text(
                         text = direction.fullLabel,
-                        color = TextPrimary,
+                        color = TdsColors.grey900,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Icon(
                         imageVector = SwapHorizVector,
                         contentDescription = "방향 전환",
-                        tint = AccentBlue,
+                        tint = TdsColors.blue500,
                         modifier = Modifier.size(16.dp)
                     )
                 }
 
-                Text(
-                    text = if (decision.primaryEngine == TranslationEngine.SOLAR) solarModel.shortBadge else "온디바이스",
-                    color = if (decision.primaryEngine == TranslationEngine.SOLAR) AccentBlue else AccentAmber,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
+                TdsBadge(
+                    text = if (decision.primaryEngine == TranslationEngine.SOLAR) {
+                        "Upstage Solar · ${solarModel.shortBadge}"
+                    } else {
+                        "ML Kit 온디바이스"
+                    },
+                    tone = if (decision.primaryEngine == TranslationEngine.SOLAR) {
+                        TdsBadgeTone.PRIMARY
+                    } else {
+                        TdsBadgeTone.WARNING
+                    }
                 )
             }
 
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = engineHint,
-                color = TextMuted,
+                color = TdsColors.grey500,
                 fontSize = 12.sp
             )
 
@@ -172,39 +184,28 @@ internal fun TextInputBottomSheet(
                     .fillMaxWidth()
                     .heightIn(min = 120.dp),
                 placeholder = {
-                    Text(
-                        text = "${direction.sourceKoreanName} 문장을 입력하세요",
-                        color = TextMuted
-                    )
+                    Text(text = "${direction.sourceKoreanName} 문장을 입력해 주세요")
                 },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = AccentBlue,
-                    unfocusedBorderColor = SurfaceHighlight,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary,
-                    cursorColor = AccentBlue,
-                    focusedContainerColor = BgDark,
-                    unfocusedContainerColor = BgDark
-                ),
-                shape = RoundedCornerShape(14.dp),
+                colors = tdsTextFieldColors(),
+                shape = RoundedCornerShape(TdsRadius.md),
                 maxLines = 5
             )
 
             Spacer(modifier = Modifier.height(16.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (inputText.isNotEmpty()) {
-                    OutlinedButton(
+                    TdsButton(
+                        text = "지우기",
                         onClick = { inputText = "" },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.height(52.dp)
-                    ) {
-                        Text(text = "지우기", color = TextSecondary)
-                    }
+                        size = TdsButtonSize.LARGE,
+                        variant = TdsButtonVariant.WEAK_NEUTRAL
+                    )
                 }
-                Button(
+                TdsButton(
+                    text = "바로 번역하기",
                     onClick = {
                         val trimmed = inputText.trim()
                         if (trimmed.isNotEmpty()) {
@@ -213,21 +214,10 @@ internal fun TextInputBottomSheet(
                         }
                     },
                     enabled = inputText.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AccentBlue,
-                        contentColor = BgDark
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp)
-                ) {
-                    Text(
-                        text = "즉시 번역하기",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                    size = TdsButtonSize.LARGE,
+                    variant = TdsButtonVariant.FILL_PRIMARY,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
@@ -247,8 +237,8 @@ internal fun PhrasebookBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SurfaceDark,
-        contentColor = TextPrimary
+        containerColor = TdsColors.white,
+        contentColor = TdsColors.grey900
     ) {
         Column(
             modifier = Modifier
@@ -258,44 +248,30 @@ internal fun PhrasebookBottomSheet(
             Box(modifier = Modifier.padding(horizontal = 20.dp)) {
                 SheetHeader(title = "오프라인 여행 회화집", onDismiss = onDismiss)
             }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "인터넷·모델·API 키 없이 탭하면 큰 베트남어 카드 표시 (원할 때 음성 듣기)",
-                color = TextMuted,
+                text = "인터넷·모델·API 키 없이 바로 큰 베트남어 카드로 보여드릴 수 있어요.",
+                color = TdsColors.grey500,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(PhraseCategory.entries) { category ->
-                    val selected = category == selectedCategory
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (selected) AccentGreen else BgDark)
-                            .border(
-                                width = 1.dp,
-                                color = if (selected) AccentGreen else SurfaceHighlight,
-                                shape = RoundedCornerShape(999.dp)
-                            )
-                            .clickable { selectedCategory = category }
-                            .padding(horizontal = 16.dp, vertical = 9.dp)
-                    ) {
-                        Text(
-                            text = category.title,
-                            color = if (selected) BgDark else TextSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    TdsFilterChip(
+                        label = category.title,
+                        selected = category == selectedCategory,
+                        tone = TdsBadgeTone.PRIMARY,
+                        onClick = { selectedCategory = category }
+                    )
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             LazyColumn(
                 modifier = Modifier
@@ -305,47 +281,51 @@ internal fun PhrasebookBottomSheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(phrases, key = { it.id }) { phrase ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(BgDark)
-                            .border(1.dp, SurfaceHighlight, RoundedCornerShape(14.dp))
-                            .clickable {
-                                onDismiss()
-                                onSelectPhrase(phrase)
-                            }
-                            .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = phrase.korean,
-                                color = TextSecondary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = phrase.vietnamese,
-                                color = TextPrimary,
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "[발음] ${phrase.pronunciation}",
-                                color = AccentGreen,
-                                fontSize = 12.sp
-                            )
+                    TdsCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = TdsColors.grey50,
+                        borderColor = TdsColors.grey200,
+                        cornerRadius = TdsRadius.lg,
+                        contentPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 14.dp),
+                        onClick = {
+                            onDismiss()
+                            onSelectPhrase(phrase)
                         }
-                        IconButton(onClick = { onSpeakPhrase(phrase) }) {
-                            Icon(
-                                imageVector = VolumeUpVector,
-                                contentDescription = "음성 듣기",
-                                tint = AccentBlue,
-                                modifier = Modifier.size(20.dp)
-                            )
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = phrase.korean,
+                                    color = TdsColors.grey700,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = phrase.vietnamese,
+                                    color = TdsColors.grey900,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = "[발음] ${phrase.pronunciation}",
+                                    color = TdsColors.green600,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            IconButton(onClick = { onSpeakPhrase(phrase) }) {
+                                Icon(
+                                    imageVector = VolumeUpVector,
+                                    contentDescription = "음성 듣기",
+                                    tint = TdsColors.blue500,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -372,8 +352,8 @@ internal fun HistoryBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SurfaceDark,
-        contentColor = TextPrimary
+        containerColor = TdsColors.white,
+        contentColor = TdsColors.grey900
     ) {
         Column(
             modifier = Modifier
@@ -389,21 +369,26 @@ internal fun HistoryBottomSheet(
             ) {
                 Text(
                     text = "최근 번역 기록 (${entries.size}/30)",
-                    color = TextPrimary,
+                    color = TdsColors.grey900,
                     fontSize = 19.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (entries.isNotEmpty()) {
                         TextButton(onClick = onClearAll) {
-                            Text(text = "전체 삭제", color = AccentRed, fontSize = 13.sp)
+                            Text(
+                                text = "전체 삭제",
+                                color = TdsColors.red600,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                     IconButton(onClick = onDismiss) {
                         Icon(
                             imageVector = CloseVector,
                             contentDescription = "닫기",
-                            tint = TextSecondary
+                            tint = TdsColors.grey600
                         )
                     }
                 }
@@ -417,8 +402,8 @@ internal fun HistoryBottomSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "아직 저장된 번역 기록이 없습니다.",
-                        color = TextMuted,
+                        text = "아직 저장된 번역 기록이 없어요.",
+                        color = TdsColors.grey500,
                         fontSize = 15.sp
                     )
                 }
@@ -431,17 +416,17 @@ internal fun HistoryBottomSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(entries, key = { it.id }) { entry ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(BgDark)
-                                .border(1.dp, SurfaceHighlight, RoundedCornerShape(14.dp))
-                                .clickable {
-                                    onDismiss()
-                                    onShowEntry(entry)
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        TdsCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            containerColor = TdsColors.grey50,
+                            borderColor = TdsColors.grey200,
+                            cornerRadius = TdsRadius.lg,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            onClick = {
+                                onDismiss()
+                                onShowEntry(entry)
+                            }
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -449,43 +434,40 @@ internal fun HistoryBottomSheet(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    MiniBadge(
+                                    TdsBadge(
                                         text = entry.direction.shortLabel,
-                                        color = AccentBlue
+                                        tone = TdsBadgeTone.PRIMARY
                                     )
-                                    MiniBadge(
+                                    TdsBadge(
                                         text = entry.engine.badgeLabel,
-                                        color = engineAccentColor(entry.engine)
+                                        tone = engineBadgeTone(entry.engine)
                                     )
                                 }
                                 Text(
                                     text = dateFormat.format(Date(entry.timestampMillis)),
-                                    color = TextMuted,
+                                    color = TdsColors.grey500,
                                     fontSize = 11.sp
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 text = entry.targetText,
-                                color = TextPrimary,
+                                color = TdsColors.grey900,
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             if (entry.sourceText.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(3.dp))
                                 Text(
                                     text = entry.sourceText,
-                                    color = TextSecondary,
+                                    color = TdsColors.grey700,
                                     fontSize = 13.sp,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(8.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End,
@@ -498,11 +480,11 @@ internal fun HistoryBottomSheet(
                                     Icon(
                                         imageVector = VolumeUpVector,
                                         contentDescription = "듣기",
-                                        tint = AccentBlue,
+                                        tint = TdsColors.blue500,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text(text = "듣기", color = AccentBlue, fontSize = 12.sp)
+                                    Text(text = "듣기", color = TdsColors.blue600, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 }
 
                                 TextButton(
@@ -515,25 +497,26 @@ internal fun HistoryBottomSheet(
                                     Icon(
                                         imageVector = if (copiedId == entry.id) CheckVector else CopyVector,
                                         contentDescription = "복사",
-                                        tint = if (copiedId == entry.id) AccentGreen else TextSecondary,
+                                        tint = if (copiedId == entry.id) TdsColors.green600 else TdsColors.grey600,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = if (copiedId == entry.id) "복사됨" else "복사",
-                                        color = if (copiedId == entry.id) AccentGreen else TextSecondary,
-                                        fontSize = 12.sp
+                                        color = if (copiedId == entry.id) TdsColors.green600 else TdsColors.grey700,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
 
                                 IconButton(
                                     onClick = { onDeleteEntry(entry.id) },
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(
                                         imageVector = DeleteVector,
                                         contentDescription = "삭제",
-                                        tint = AccentRed.copy(alpha = 0.85f),
+                                        tint = TdsColors.red600,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -598,8 +581,8 @@ internal fun SettingsBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SurfaceDark,
-        contentColor = TextPrimary
+        containerColor = TdsColors.white,
+        contentColor = TdsColors.grey900
     ) {
         Column(
             modifier = Modifier
@@ -607,32 +590,149 @@ internal fun SettingsBottomSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             SheetHeader(title = "통역 · AI 모델 설정", onDismiss = onDismiss)
 
-            // 0-1. On-device VLM (Gemma 4 E4B · LiteRT-LM)
-            SettingsSectionCard(title = "온디바이스 VLM (Gemma 4 E4B · LiteRT-LM)") {
+            // Engine role summary card clearly separating the 3 engines.
+            SettingsSectionCard(title = "AI 엔진 역할 한눈에 보기") {
+                EngineRoleRow(
+                    badge = "Upstage Solar (온라인 번역)",
+                    tone = TdsBadgeTone.PRIMARY,
+                    description = "UPSTAGE_API_KEY 사용 · 번역 탭 음성/텍스트 번역 및 상품·메뉴 문구 재번역 (실패 시 ML Kit 폴백)"
+                )
+                HorizontalDivider(color = TdsColors.grey200)
+                EngineRoleRow(
+                    badge = "Gemma 4 (온디바이스 VLM)",
+                    tone = TdsBadgeTone.SUCCESS,
+                    description = "인터넷 없이 동작 · 상품 번역 기본 엔진 및 메뉴판 오프라인 크롭 추출"
+                )
+                HorizontalDivider(color = TdsColors.grey200)
+                EngineRoleRow(
+                    badge = "Gemini Vision (온라인 메뉴 이미지 파싱)",
+                    tone = TdsBadgeTone.WARNING,
+                    description = "GEMINI_API_KEY 사용 · 메뉴판 전체 이미지 파싱 및 상품 이미지 임시 폴백 전용 (텍스트/음성 번역에는 미사용)"
+                )
+            }
+
+            // 1. Upstage Solar API Key (Online Text/Voice Translation)
+            SettingsSectionCard(title = "Upstage Solar (온라인 번역 · UPSTAGE_API_KEY)") {
+                val keySourceNote = when {
+                    settings.customApiKey.isNotBlank() ->
+                        "현재 적용됨 (앱 저장): ${HybridModeRouter.maskApiKey(effectiveKey)}"
+                    hasBuildConfigKey ->
+                        "현재 적용됨 (빌드 기본값): ${HybridModeRouter.maskApiKey(effectiveKey)}"
+                    else -> "미설정 (오프라인·회화집 모드는 키 없이 사용 가능해요)"
+                }
+                Text(
+                    text = keySourceNote,
+                    color = if (effectiveKey.isNotBlank()) TdsColors.green600 else TdsColors.orange600,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                OutlinedTextField(
+                    value = apiKeyDraft,
+                    onValueChange = { apiKeyDraft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text(text = "up_... 새 Upstage API 키 입력") },
+                    singleLine = true,
+                    visualTransformation = if (showKeyText) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        TextButton(onClick = { showKeyText = !showKeyText }) {
+                            Text(
+                                text = if (showKeyText) "숨김" else "보기",
+                                color = TdsColors.blue600,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    },
+                    colors = tdsTextFieldColors(),
+                    shape = RoundedCornerShape(TdsRadius.md)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TdsButton(
+                        text = "Upstage 키 저장",
+                        onClick = {
+                            if (apiKeyDraft.isNotBlank()) {
+                                onSaveApiKey(apiKeyDraft)
+                                apiKeyDraft = ""
+                            }
+                        },
+                        enabled = apiKeyDraft.isNotBlank(),
+                        size = TdsButtonSize.MEDIUM,
+                        variant = TdsButtonVariant.FILL_PRIMARY,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (settings.customApiKey.isNotBlank()) {
+                        TdsButton(
+                            text = "삭제",
+                            onClick = {
+                                onClearApiKey()
+                                apiKeyDraft = ""
+                            },
+                            size = TdsButtonSize.MEDIUM,
+                            variant = TdsButtonVariant.WEAK_DANGER
+                        )
+                    }
+                }
+            }
+
+            // 2. Translation Mode
+            SettingsSectionCard(title = "번역 엔진 모드 (음성 · 텍스트)") {
+                TranslationMode.entries.forEach { mode ->
+                    val selected = settings.translationMode == mode
+                    SelectableOptionRow(
+                        title = mode.label,
+                        description = mode.description,
+                        selected = selected,
+                        onClick = { onSelectMode(mode) }
+                    )
+                }
+            }
+
+            // 3. Upstage Solar Model Selector
+            SettingsSectionCard(title = "Upstage Solar 모델 선택") {
+                SolarModel.entries.forEach { model ->
+                    val selected = settings.solarModel == model
+                    SelectableOptionRow(
+                        title = model.label,
+                        description = "${model.modelId} · ${model.description}",
+                        selected = selected,
+                        onClick = { onSelectSolarModel(model) }
+                    )
+                }
+            }
+
+            // 4. On-device VLM (Gemma 4 E4B · LiteRT-LM)
+            SettingsSectionCard(title = "Gemma 4 (온디바이스 VLM · LiteRT-LM)") {
                 val (gemmaStatusText, gemmaStatusColor) = when (gemmaState) {
                     GemmaModelLoadState.NotInstalled ->
-                        "미설치 (오프라인 상품 번역 · 메뉴 크롭 추출용, 약 3.7GB)" to AccentAmber
+                        "미설치 (오프라인 상품 번역 · 메뉴 크롭용, 약 3.7GB)" to TdsColors.orange600
                     is GemmaModelLoadState.Downloading -> {
                         val dlMb = gemmaState.downloadedBytes / (1024 * 1024)
                         val totalMb = (gemmaState.totalBytes / (1024 * 1024)).coerceAtLeast(1L)
-                        "다운로드 중 ${gemmaState.progressPercent}% ($dlMb / $totalMb MB)" to AccentBlue
+                        "다운로드 중 ${gemmaState.progressPercent}% ($dlMb / $totalMb MB)" to TdsColors.blue600
                     }
                     GemmaModelLoadState.Importing ->
-                        "기기 모델 파일 복사 중..." to AccentBlue
+                        "기기 모델 파일을 복사하고 있어요..." to TdsColors.blue600
                     is GemmaModelLoadState.InstalledIdle ->
-                        "설치됨 (${gemmaState.sizeBytes / (1024 * 1024)} MB · 메모리 대기)" to AccentGreen
+                        "설치됨 (${gemmaState.sizeBytes / (1024 * 1024)} MB · 대기 중)" to TdsColors.green600
                     is GemmaModelLoadState.Loading ->
-                        (if (gemmaState.tryingGpu) "GPU 백엔드 로드 중..." else "CPU 폴백 로드 중...") to AccentBlue
+                        (if (gemmaState.tryingGpu) "GPU 백엔드 로드 중..." else "CPU 폴백 로드 중...") to TdsColors.blue600
                     is GemmaModelLoadState.Ready ->
-                        "준비 완료 (${gemmaState.backend.badgeLabel})" to AccentGreen
+                        "준비 완료 (${gemmaState.backend.badgeLabel})" to TdsColors.green600
                     is GemmaModelLoadState.Inferring ->
-                        "이미지 추론 중 (${gemmaState.backend.badgeLabel})..." to AccentBlue
+                        "이미지 분석 중 (${gemmaState.backend.badgeLabel})..." to TdsColors.blue600
                     is GemmaModelLoadState.Error ->
-                        "오류: ${gemmaState.message}" to AccentRed
+                        "오류: ${gemmaState.message}" to TdsColors.red600
                 }
 
                 Text(
@@ -646,20 +746,20 @@ internal fun SettingsBottomSheet(
                     is GemmaModelLoadState.Downloading -> {
                         LinearProgressIndicator(
                             progress = { gemmaState.progressFraction },
-                            color = AccentBlue,
-                            trackColor = BgDark,
+                            color = TdsColors.blue500,
+                            trackColor = TdsColors.grey200,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp)
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(RoundedCornerShape(TdsRadius.pill))
                         )
-                        OutlinedButton(
+                        TdsButton(
+                            text = "다운로드 취소",
                             onClick = onCancelGemmaDownload,
-                            shape = RoundedCornerShape(12.dp),
+                            size = TdsButtonSize.MEDIUM,
+                            variant = TdsButtonVariant.WEAK_WARNING,
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(text = "다운로드 일시중지/취소", color = AccentAmber, fontSize = 13.sp)
-                        }
+                        )
                     }
 
                     GemmaModelLoadState.Importing,
@@ -672,11 +772,11 @@ internal fun SettingsBottomSheet(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
-                                color = AccentBlue
+                                color = TdsColors.blue500
                             )
                             Text(
-                                text = "잠시만 기다려 주세요 (앱 종료 시 중단될 수 있음)",
-                                color = TextMuted,
+                                text = "잠시만 기다려 주세요.",
+                                color = TdsColors.grey600,
                                 fontSize = 12.sp
                             )
                         }
@@ -687,20 +787,20 @@ internal fun SettingsBottomSheet(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedButton(
+                            TdsButton(
+                                text = "메모리 해제",
                                 onClick = onUnloadGemmaModel,
-                                shape = RoundedCornerShape(12.dp),
+                                size = TdsButtonSize.MEDIUM,
+                                variant = TdsButtonVariant.OUTLINE_NEUTRAL,
                                 modifier = Modifier.weight(1f)
-                            ) {
-                                Text(text = "메모리 해제", color = TextSecondary, fontSize = 13.sp)
-                            }
-                            OutlinedButton(
+                            )
+                            TdsButton(
+                                text = "모델 삭제",
                                 onClick = onDeleteGemmaModel,
-                                shape = RoundedCornerShape(12.dp),
+                                size = TdsButtonSize.MEDIUM,
+                                variant = TdsButtonVariant.WEAK_DANGER,
                                 modifier = Modifier.weight(1f)
-                            ) {
-                                Text(text = "모델 삭제", color = AccentRed, fontSize = 13.sp)
-                            }
+                            )
                         }
                     }
 
@@ -709,95 +809,77 @@ internal fun SettingsBottomSheet(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Button(
+                            TdsButton(
+                                text = "메모리에 미리 로드",
                                 onClick = onPreloadGemmaModel,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = AccentGreen,
-                                    contentColor = BgDark
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1.2f)
-                            ) {
-                                Text(text = "메모리에 미리 로드", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
-                            OutlinedButton(
+                                size = TdsButtonSize.MEDIUM,
+                                variant = TdsButtonVariant.FILL_SUCCESS,
+                                modifier = Modifier.weight(1.25f)
+                            )
+                            TdsButton(
+                                text = "삭제",
                                 onClick = onDeleteGemmaModel,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(0.8f)
-                            ) {
-                                Text(text = "삭제", color = AccentRed, fontSize = 13.sp)
-                            }
+                                size = TdsButtonSize.MEDIUM,
+                                variant = TdsButtonVariant.WEAK_DANGER,
+                                modifier = Modifier.weight(0.75f)
+                            )
                         }
                     }
 
                     else -> {
-                        Button(
+                        TdsButton(
+                            text = if (isWifi) "Wi-Fi에서 Gemma 4 E4B 다운로드" else "Gemma 4 E4B 다운로드 (Wi-Fi 권장)",
                             onClick = onDownloadGemmaModel,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AccentGreen,
-                                contentColor = BgDark
-                            ),
-                            shape = RoundedCornerShape(12.dp),
+                            size = TdsButtonSize.MEDIUM,
+                            variant = TdsButtonVariant.FILL_SUCCESS,
+                            leadingIcon = DownloadVector,
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(imageVector = DownloadVector, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (isWifi) "Wi-Fi에서 Gemma 4 E4B 다운로드" else "Gemma 4 E4B 다운로드 (Wi-Fi 권장)",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
-                        }
-                        OutlinedButton(
+                        )
+                        TdsButton(
+                            text = "기기 파일에서 불러오기 (.litertlm)",
                             onClick = onImportGemmaModel,
-                            shape = RoundedCornerShape(12.dp),
+                            size = TdsButtonSize.MEDIUM,
+                            variant = TdsButtonVariant.WEAK_PRIMARY,
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "기기 파일에서 불러오기 (.litertlm)",
-                                color = AccentBlue,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
+                        )
                         if (gemmaState is GemmaModelLoadState.Error && gemmaState.hasModelFile) {
-                            OutlinedButton(
+                            TdsButton(
+                                text = "손상된 모델 파일 삭제",
                                 onClick = onDeleteGemmaModel,
-                                shape = RoundedCornerShape(12.dp),
+                                size = TdsButtonSize.MEDIUM,
+                                variant = TdsButtonVariant.WEAK_DANGER,
                                 modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(text = "손상된 모델 파일 삭제", color = AccentRed, fontSize = 13.sp)
-                            }
+                            )
                         }
                     }
                 }
                 Text(
-                    text = "GPU(OpenCL) Delegate 우선 실행 후 실패 시 CPU로 자동 폴백합니다. (모델은 APK에 포함되지 않고 기기에 별도 보관)",
-                    color = TextMuted,
+                    text = "GPU(OpenCL) 우선 실행 후 실패 시 CPU로 자동 폴백해요.",
+                    color = TdsColors.grey500,
                     fontSize = 11.sp
                 )
             }
 
-            // 0-2. Gemini 2.5 Flash API Key (Online Menu Parsing)
-            SettingsSectionCard(title = "Gemini 2.5 Flash API 키 (메뉴판 온라인 파싱)") {
+            // 5. Gemini Vision API Key (Online Menu Image Parsing & Product Cloud Fallback only)
+            SettingsSectionCard(title = "Gemini Vision (온라인 메뉴 이미지 파싱 · GEMINI_API_KEY)") {
                 val geminiSourceNote = when {
                     settings.geminiApiKey.isNotBlank() ->
-                        "현재 적용됨 (인앱 저장): ${HybridModeRouter.maskApiKey(effectiveGeminiKey)}"
+                        "현재 적용됨 (앱 저장): ${HybridModeRouter.maskApiKey(effectiveGeminiKey)}"
                     hasBuildConfigGeminiKey ->
                         "현재 적용됨 (빌드 기본값): ${HybridModeRouter.maskApiKey(effectiveGeminiKey)}"
-                    else -> "현재 미설정 (오프라인에서는 Gemma 4 크롭 모드 사용 가능)"
+                    else -> "미설정 (오프라인에서는 Gemma 4 크롭 모드로 사용할 수 있어요)"
                 }
                 Text(
                     text = geminiSourceNote,
-                    color = if (effectiveGeminiKey.isNotBlank()) AccentGreen else AccentAmber,
+                    color = if (effectiveGeminiKey.isNotBlank()) TdsColors.green600 else TdsColors.orange600,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.SemiBold
                 )
                 OutlinedTextField(
                     value = geminiKeyDraft,
                     onValueChange = { geminiKeyDraft = it },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text(text = "AIza... Gemini API 키 입력", color = TextMuted) },
+                    placeholder = { Text(text = "AIza... Gemini API 키 입력") },
                     singleLine = true,
                     visualTransformation = if (showGeminiKeyText) {
                         VisualTransformation.None
@@ -808,26 +890,21 @@ internal fun SettingsBottomSheet(
                         TextButton(onClick = { showGeminiKeyText = !showGeminiKeyText }) {
                             Text(
                                 text = if (showGeminiKeyText) "숨김" else "보기",
-                                color = AccentBlue,
-                                fontSize = 12.sp
+                                color = TdsColors.blue600,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentBlue,
-                        unfocusedBorderColor = SurfaceHighlight,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary,
-                        focusedContainerColor = BgDark,
-                        unfocusedContainerColor = BgDark
-                    ),
-                    shape = RoundedCornerShape(12.dp)
+                    colors = tdsTextFieldColors(),
+                    shape = RoundedCornerShape(TdsRadius.md)
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Button(
+                    TdsButton(
+                        text = "Gemini 키 저장",
                         onClick = {
                             if (geminiKeyDraft.isNotBlank()) {
                                 onSaveGeminiApiKey(geminiKeyDraft)
@@ -835,30 +912,25 @@ internal fun SettingsBottomSheet(
                             }
                         },
                         enabled = geminiKeyDraft.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AccentBlue,
-                            contentColor = BgDark
-                        ),
-                        shape = RoundedCornerShape(12.dp),
+                        size = TdsButtonSize.MEDIUM,
+                        variant = TdsButtonVariant.WEAK_PRIMARY,
                         modifier = Modifier.weight(1f)
-                    ) {
-                        Text(text = "Gemini 키 저장", fontWeight = FontWeight.Bold)
-                    }
+                    )
                     if (settings.geminiApiKey.isNotBlank()) {
-                        OutlinedButton(
+                        TdsButton(
+                            text = "삭제",
                             onClick = {
                                 onClearGeminiApiKey()
                                 geminiKeyDraft = ""
                             },
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text(text = "삭제", color = AccentRed)
-                        }
+                            size = TdsButtonSize.MEDIUM,
+                            variant = TdsButtonVariant.WEAK_DANGER
+                        )
                     }
                 }
             }
 
-            // 0-3. VND -> KRW Offline Exchange Rate
+            // 6. VND -> KRW Offline Exchange Rate
             SettingsSectionCard(title = "메뉴 계산서 환율 (1,000 VND → KRW)") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -871,126 +943,27 @@ internal fun SettingsBottomSheet(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         label = { Text("1,000동 당 원화") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = AccentGreen,
-                            unfocusedBorderColor = SurfaceHighlight,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary,
-                            focusedContainerColor = BgDark,
-                            unfocusedContainerColor = BgDark
-                        ),
-                        shape = RoundedCornerShape(12.dp),
+                        colors = tdsTextFieldColors(focusedBorderColor = TdsColors.green500),
+                        shape = RoundedCornerShape(TdsRadius.md),
                         modifier = Modifier.weight(1f)
                     )
-                    Button(
+                    TdsButton(
+                        text = "적용",
                         onClick = {
                             exchangeRateDraft.toDoubleOrNull()?.let { onSetExchangeRate(it) }
                         },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AccentGreen,
-                            contentColor = BgDark
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text(text = "적용", fontWeight = FontWeight.Bold)
-                    }
+                        size = TdsButtonSize.LARGE,
+                        variant = TdsButtonVariant.FILL_SUCCESS
+                    )
                 }
                 Text(
-                    text = "현재: 1,000 VND ≈ ${settings.krwPer1000Vnd.roundToInt()}원 (오프라인 계산서에서도 적용)",
-                    color = TextMuted,
+                    text = "현재 1,000 VND ≈ ${settings.krwPer1000Vnd.roundToInt()}원 (오프라인 계산서에도 적용돼요)",
+                    color = TdsColors.grey500,
                     fontSize = 11.sp
                 )
             }
 
-            // 1. Translation Mode
-            SettingsSectionCard(title = "음성 번역 엔진 모드") {
-                TranslationMode.entries.forEach { mode ->
-                    val selected = settings.translationMode == mode
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) AccentBlue.copy(alpha = 0.14f) else BgDark)
-                            .border(
-                                width = if (selected) 1.5.dp else 1.dp,
-                                color = if (selected) AccentBlue else SurfaceHighlight,
-                                shape = RoundedCornerShape(12.dp)
-                            )
-                            .clickable { onSelectMode(mode) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = mode.label,
-                                color = if (selected) AccentBlue else TextPrimary,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = mode.description,
-                                color = TextMuted,
-                                fontSize = 12.sp
-                            )
-                        }
-                        if (selected) {
-                            Icon(
-                                imageVector = CheckVector,
-                                contentDescription = "선택됨",
-                                tint = AccentBlue,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 1-2. Upstage Solar Model Selector
-            SettingsSectionCard(title = "Upstage Solar 모델 선택") {
-                SolarModel.entries.forEach { model ->
-                    val selected = settings.solarModel == model
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) AccentBlue.copy(alpha = 0.14f) else BgDark)
-                            .border(
-                                width = if (selected) 1.5.dp else 1.dp,
-                                color = if (selected) AccentBlue else SurfaceHighlight,
-                                shape = RoundedCornerShape(12.dp)
-                            )
-                            .clickable { onSelectSolarModel(model) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = model.label,
-                                color = if (selected) AccentBlue else TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "${model.modelId} · ${model.description}",
-                                color = TextMuted,
-                                fontSize = 12.sp
-                            )
-                        }
-                        if (selected) {
-                            Icon(
-                                imageVector = CheckVector,
-                                contentDescription = "선택됨",
-                                tint = AccentBlue,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 2. ML Kit Offline Translation Models
+            // 7. ML Kit Offline Translation Models
             SettingsSectionCard(title = "온디바이스 번역 모델 (ML Kit · KO ↔ VI)") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -998,12 +971,12 @@ internal fun SettingsBottomSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val (statusText, statusColor) = when (modelState) {
-                        MlKitModelState.Checking -> "상태 확인 중..." to TextMuted
-                        MlKitModelState.NotDownloaded -> "미다운로드 (Wi-Fi에서 미리 받아두세요)" to AccentAmber
+                        MlKitModelState.Checking -> "상태를 확인하고 있어요..." to TdsColors.grey500
+                        MlKitModelState.NotDownloaded -> "미다운로드 (Wi-Fi에서 미리 받아두세요)" to TdsColors.orange600
                         is MlKitModelState.Downloading ->
-                            (if (modelState.wifiOnly) "Wi-Fi에서 다운로드 중..." else "다운로드 중...") to AccentBlue
-                        MlKitModelState.Ready -> "준비 완료 (오프라인 즉시 번역 가능)" to AccentGreen
-                        is MlKitModelState.Error -> "오류 발생" to AccentRed
+                            (if (modelState.wifiOnly) "Wi-Fi에서 다운로드 중..." else "다운로드 중...") to TdsColors.blue600
+                        MlKitModelState.Ready -> "준비 완료 (오프라인 즉시 번역 가능)" to TdsColors.green600
+                        is MlKitModelState.Error -> "오류가 발생했어요" to TdsColors.red600
                     }
                     Text(
                         text = statusText,
@@ -1013,7 +986,12 @@ internal fun SettingsBottomSheet(
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = onRefreshStatuses) {
-                        Text(text = "새로고침", color = AccentBlue, fontSize = 12.sp)
+                        Text(
+                            text = "새로고침",
+                            color = TdsColors.blue600,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
 
@@ -1022,261 +1000,113 @@ internal fun SettingsBottomSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(BgDark)
+                                .clip(RoundedCornerShape(TdsRadius.sm))
+                                .background(TdsColors.white)
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
+                                modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.5.dp,
-                                color = AccentBlue
+                                color = TdsColors.blue500
                             )
                             Text(
-                                text = "한국어↔베트남어 모델을 내려받는 중입니다. 약 1~3분 걸릴 수 있습니다.",
-                                color = TextSecondary,
+                                text = "한국어↔베트남어 모델을 내려받고 있어요. 약 1~3분 걸려요.",
+                                color = TdsColors.grey700,
                                 fontSize = 12.sp
                             )
                         }
                     }
 
                     MlKitModelState.Ready -> {
-                        OutlinedButton(
+                        TdsButton(
+                            text = "다운로드된 모델 삭제",
                             onClick = onDeleteModels,
-                            shape = RoundedCornerShape(12.dp),
+                            size = TdsButtonSize.MEDIUM,
+                            variant = TdsButtonVariant.WEAK_DANGER,
+                            leadingIcon = DeleteVector,
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(
-                                imageVector = DeleteVector,
-                                contentDescription = "모델 삭제",
-                                tint = AccentRed,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(text = "다운로드된 모델 삭제", color = AccentRed, fontSize = 14.sp)
-                        }
+                        )
                     }
 
                     else -> {
                         if (modelState is MlKitModelState.Error) {
                             Text(
                                 text = modelState.message,
-                                color = AccentRed,
+                                color = TdsColors.red600,
                                 fontSize = 12.sp
                             )
                         }
-                        Button(
+                        TdsButton(
+                            text = "Wi-Fi에서 미리 다운로드",
                             onClick = { onDownloadModels(true) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AccentGreen,
-                                contentColor = BgDark
-                            ),
-                            shape = RoundedCornerShape(12.dp),
+                            size = TdsButtonSize.MEDIUM,
+                            variant = TdsButtonVariant.FILL_SUCCESS,
+                            leadingIcon = DownloadVector,
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(
-                                imageVector = DownloadVector,
-                                contentDescription = "Wi-Fi에서 미리 다운로드",
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Wi-Fi에서 미리 다운로드",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                        )
                         if (!isWifi && isOnline) {
-                            OutlinedButton(
+                            TdsButton(
+                                text = "모바일 데이터로 다운로드",
                                 onClick = { onDownloadModels(false) },
-                                shape = RoundedCornerShape(12.dp),
+                                size = TdsButtonSize.MEDIUM,
+                                variant = TdsButtonVariant.OUTLINE_NEUTRAL,
                                 modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "모바일 데이터로 다운로드",
-                                    color = TextSecondary,
-                                    fontSize = 13.sp
-                                )
-                            }
+                            )
                         }
                     }
                 }
             }
 
-            // 3. Offline TTS & STT Voice Packs
+            // 8. Offline TTS & STT Voice Packs
             SettingsSectionCard(title = "오프라인 음성(TTS) / 음성인식(STT) 팩") {
                 VoiceStatusRow(label = "베트남어 TTS", status = ttsReadiness.vietnamese)
                 VoiceStatusRow(label = "한국어 TTS", status = ttsReadiness.korean)
-                Spacer(modifier = Modifier.height(4.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedButton(
+                    TdsButton(
+                        text = "TTS 설정 열기",
                         onClick = { SystemSettingsNavigator.openTtsSettings(context) },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-                    ) {
-                        Text(text = "TTS 설정 열기", color = AccentBlue, fontSize = 12.sp)
-                    }
-                    OutlinedButton(
-                        onClick = { SystemSettingsNavigator.openOfflineSpeechSettings(context) },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-                    ) {
-                        Text(text = "오프라인 음성팩", color = AccentBlue, fontSize = 12.sp)
-                    }
-                }
-            }
-
-            // 4. Upstage Solar API Key
-            SettingsSectionCard(title = "Upstage Solar API 키 (UPSTAGE_API_KEY)") {
-                val keySourceNote = when {
-                    settings.customApiKey.isNotBlank() ->
-                        "현재 적용됨 (인앱 저장): ${HybridModeRouter.maskApiKey(effectiveKey)}"
-                    hasBuildConfigKey ->
-                        "현재 적용됨 (빌드 기본값): ${HybridModeRouter.maskApiKey(effectiveKey)}"
-                    else -> "현재 미설정 (오프라인·회화집 모드는 키 없이 사용 가능)"
-                }
-                Text(
-                    text = keySourceNote,
-                    color = if (effectiveKey.isNotBlank()) AccentGreen else AccentAmber,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                OutlinedTextField(
-                    value = apiKeyDraft,
-                    onValueChange = { apiKeyDraft = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text(text = "up_... 새 API 키 입력", color = TextMuted) },
-                    singleLine = true,
-                    visualTransformation = if (showKeyText) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
-                    },
-                    trailingIcon = {
-                        TextButton(onClick = { showKeyText = !showKeyText }) {
-                            Text(
-                                text = if (showKeyText) "숨김" else "보기",
-                                color = AccentBlue,
-                                fontSize = 12.sp
-                            )
-                        }
-                    },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentBlue,
-                        unfocusedBorderColor = SurfaceHighlight,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary,
-                        focusedContainerColor = BgDark,
-                        unfocusedContainerColor = BgDark
-                    ),
-                    shape = RoundedCornerShape(12.dp)
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            if (apiKeyDraft.isNotBlank()) {
-                                onSaveApiKey(apiKeyDraft)
-                                apiKeyDraft = ""
-                            }
-                        },
-                        enabled = apiKeyDraft.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AccentBlue,
-                            contentColor = BgDark
-                        ),
-                        shape = RoundedCornerShape(12.dp),
+                        size = TdsButtonSize.MEDIUM,
+                        variant = TdsButtonVariant.WEAK_PRIMARY,
                         modifier = Modifier.weight(1f)
-                    ) {
-                        Text(text = "키 저장", fontWeight = FontWeight.Bold)
-                    }
-                    if (settings.customApiKey.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = {
-                                onClearApiKey()
-                                apiKeyDraft = ""
-                            },
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text(text = "삭제", color = AccentRed)
-                        }
-                    }
+                    )
+                    TdsButton(
+                        text = "오프라인 음성팩",
+                        onClick = { SystemSettingsNavigator.openOfflineSpeechSettings(context) },
+                        size = TdsButtonSize.MEDIUM,
+                        variant = TdsButtonVariant.OUTLINE_NEUTRAL,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 
-            // 5. Auto-record on launch & TTS Speed
+            // 9. Convenience toggles & TTS Speed
             SettingsSectionCard(title = "사용 편의 설정") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "앱 실행 시 0클릭 자동 녹음",
-                            color = TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "앱을 켜자마자 바로 듣기를 시작합니다",
-                            color = TextMuted,
-                            fontSize = 12.sp
-                        )
-                    }
-                    Switch(
-                        checked = settings.autoRecordOnLaunch,
-                        onCheckedChange = onToggleAutoRecord,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = BgDark,
-                            checkedTrackColor = AccentGreen
-                        )
-                    )
-                }
+                SettingToggleRow(
+                    title = "번역 탭 실행 시 0클릭 자동 녹음",
+                    description = "번역 탭으로 앱을 열면 바로 듣기를 시작해요",
+                    checked = settings.autoRecordOnLaunch,
+                    onCheckedChange = onToggleAutoRecord
+                )
 
-                HorizontalDivider(color = SurfaceHighlight)
+                HorizontalDivider(color = TdsColors.grey200)
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "번역 후 자동 음성 출력",
-                            color = TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "꺼두면 결과 화면에서 '음성 듣기'를 누를 때만 재생합니다",
-                            color = TextMuted,
-                            fontSize = 12.sp
-                        )
-                    }
-                    Switch(
-                        checked = settings.autoPlayTts,
-                        onCheckedChange = onToggleAutoPlayTts,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = BgDark,
-                            checkedTrackColor = AccentGreen
-                        )
-                    )
-                }
+                SettingToggleRow(
+                    title = "번역 후 자동 음성 출력",
+                    description = "꺼두면 '음성 듣기'를 누를 때만 재생해요",
+                    checked = settings.autoPlayTts,
+                    onCheckedChange = onToggleAutoPlayTts
+                )
 
-                HorizontalDivider(color = SurfaceHighlight)
+                HorizontalDivider(color = TdsColors.grey200)
 
                 Text(
                     text = "TTS 읽기 속도",
-                    color = TextPrimary,
+                    color = TdsColors.grey900,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -1289,12 +1119,13 @@ internal fun SettingsBottomSheet(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) AccentBlue else BgDark)
+                                .heightIn(min = 40.dp)
+                                .clip(RoundedCornerShape(TdsRadius.sm))
+                                .background(if (selected) TdsColors.blue500 else TdsColors.white)
                                 .border(
                                     width = 1.dp,
-                                    color = if (selected) AccentBlue else SurfaceHighlight,
-                                    shape = RoundedCornerShape(10.dp)
+                                    color = if (selected) TdsColors.blue500 else TdsColors.grey200,
+                                    shape = RoundedCornerShape(TdsRadius.sm)
                                 )
                                 .clickable { onSelectTtsRate(rate) }
                                 .padding(vertical = 10.dp),
@@ -1302,7 +1133,7 @@ internal fun SettingsBottomSheet(
                         ) {
                             Text(
                                 text = rate.label.substringBefore(" "),
-                                color = if (selected) BgDark else TextSecondary,
+                                color = if (selected) TdsColors.white else TdsColors.grey700,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1315,6 +1146,110 @@ internal fun SettingsBottomSheet(
 }
 
 @Composable
+private fun EngineRoleRow(
+    badge: String,
+    tone: TdsBadgeTone,
+    description: String
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        TdsBadge(text = badge, tone = tone)
+        Text(
+            text = description,
+            color = TdsColors.grey700,
+            fontSize = 12.sp,
+            lineHeight = 17.sp
+        )
+    }
+}
+
+@Composable
+private fun SelectableOptionRow(
+    title: String,
+    description: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(TdsRadius.md))
+            .background(if (selected) TdsColors.blue50 else TdsColors.white)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) TdsColors.blue500 else TdsColors.grey200,
+                shape = RoundedCornerShape(TdsRadius.md)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = if (selected) TdsColors.blue700 else TdsColors.grey900,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = description,
+                color = TdsColors.grey600,
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+        }
+        if (selected) {
+            Icon(
+                imageVector = CheckVector,
+                contentDescription = "선택됨",
+                tint = TdsColors.blue500,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingToggleRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = TdsColors.grey900,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = description,
+                color = TdsColors.grey500,
+                fontSize = 12.sp
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = TdsColors.white,
+                checkedTrackColor = TdsColors.blue500,
+                uncheckedThumbColor = TdsColors.white,
+                uncheckedTrackColor = TdsColors.grey300,
+                uncheckedBorderColor = Color.Transparent
+            )
+        )
+    }
+}
+
+@Composable
 private fun SheetHeader(title: String, onDismiss: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1323,7 +1258,7 @@ private fun SheetHeader(title: String, onDismiss: () -> Unit) {
     ) {
         Text(
             text = title,
-            color = TextPrimary,
+            color = TdsColors.grey900,
             fontSize = 19.sp,
             fontWeight = FontWeight.Bold
         )
@@ -1331,7 +1266,7 @@ private fun SheetHeader(title: String, onDismiss: () -> Unit) {
             Icon(
                 imageVector = CloseVector,
                 contentDescription = "닫기",
-                tint = TextSecondary
+                tint = TdsColors.grey600
             )
         }
     }
@@ -1342,18 +1277,17 @@ private fun SettingsSectionCard(
     title: String,
     content: @Composable () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(SurfaceHighlight.copy(alpha = 0.45f))
-            .border(1.dp, SurfaceHighlight, RoundedCornerShape(16.dp))
-            .padding(14.dp),
+    TdsCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = TdsColors.grey50,
+        borderColor = TdsColors.grey200,
+        cornerRadius = TdsRadius.lg,
+        contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
             text = title,
-            color = AccentBlue,
+            color = TdsColors.grey900,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold
         )
@@ -1364,41 +1298,23 @@ private fun SettingsSectionCard(
 @Composable
 private fun VoiceStatusRow(label: String, status: VoicePackStatus) {
     val color = when (status) {
-        VoicePackStatus.READY_OFFLINE -> AccentGreen
-        VoicePackStatus.ONLINE_OR_DEFAULT -> AccentAmber
-        VoicePackStatus.MISSING -> AccentRed
-        VoicePackStatus.CHECKING -> TextMuted
+        VoicePackStatus.READY_OFFLINE -> TdsColors.green600
+        VoicePackStatus.ONLINE_OR_DEFAULT -> TdsColors.orange600
+        VoicePackStatus.MISSING -> TdsColors.red600
+        VoicePackStatus.CHECKING -> TdsColors.grey500
     }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = label, color = TextPrimary, fontSize = 13.sp)
+        Text(text = label, color = TdsColors.grey900, fontSize = 13.sp)
         Text(text = status.label, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
-@Composable
-internal fun MiniBadge(text: String, color: Color) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(color.copy(alpha = 0.16f))
-            .border(1.dp, color.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
-            .padding(horizontal = 8.dp, vertical = 3.dp)
-    ) {
-        Text(
-            text = text,
-            color = color,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold
-        )
-    }
-}
-
-internal fun engineAccentColor(engine: TranslationEngine): Color = when (engine) {
-    TranslationEngine.SOLAR -> AccentBlue
-    TranslationEngine.ON_DEVICE -> AccentAmber
-    TranslationEngine.PHRASEBOOK -> AccentGreen
+internal fun engineBadgeTone(engine: TranslationEngine): TdsBadgeTone = when (engine) {
+    TranslationEngine.SOLAR -> TdsBadgeTone.PRIMARY
+    TranslationEngine.ON_DEVICE -> TdsBadgeTone.WARNING
+    TranslationEngine.PHRASEBOOK -> TdsBadgeTone.SUCCESS
 }

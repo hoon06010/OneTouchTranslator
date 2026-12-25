@@ -315,6 +315,27 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         )
     }
 
+    fun translateTextWithDirection(
+        inputText: String,
+        direction: TranslationDirection
+    ) {
+        val cleaned = inputText.trim()
+        if (cleaned.isEmpty()) return
+
+        stopAllActiveWork()
+        networkMonitor.refresh()
+        settingsRepository.setDirection(direction)
+
+        lastRecognizedText = cleaned
+        lastRecognizedDirection = direction
+        translateTextInternal(
+            inputText = cleaned,
+            direction = direction,
+            forceOnDevice = false,
+            initialAutoFallback = false
+        )
+    }
+
     fun selectPhrase(phrase: TravelPhrase) {
         stopAllActiveWork()
         lastRecognizedText = null

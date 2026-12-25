@@ -1,5 +1,6 @@
 package com.onetouch.translator.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -8,10 +9,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,29 +24,33 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,50 +62,36 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.onetouch.translator.model.HybridModeRouter
-import com.onetouch.translator.model.SolarModel
 import com.onetouch.translator.model.TranslationDirection
 import com.onetouch.translator.model.TranslationEngine
-import com.onetouch.translator.model.TranslationMode
 import com.onetouch.translator.model.VoicePipeline
-import com.onetouch.translator.vision.GemmaModelLoadState
+import com.onetouch.translator.ui.theme.TdsBadge
+import com.onetouch.translator.ui.theme.TdsBadgeTone
+import com.onetouch.translator.ui.theme.TdsButton
+import com.onetouch.translator.ui.theme.TdsButtonSize
+import com.onetouch.translator.ui.theme.TdsButtonVariant
+import com.onetouch.translator.ui.theme.TdsCard
+import com.onetouch.translator.ui.theme.TdsColors
+import com.onetouch.translator.ui.theme.TdsRadius
 import com.onetouch.translator.vision.MainHomeTab
 import com.onetouch.translator.vision.NormalizedRect
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.sin
-
-internal val BgDark = Color(0xFF0B0F17)
-internal val SurfaceDark = Color(0xFF151C2C)
-internal val SurfaceHighlight = Color(0xFF1E293B)
-internal val AccentBlue = Color(0xFF38BDF8)
-internal val AccentGreen = Color(0xFF22C55E)
-internal val AccentAmber = Color(0xFFF59E0B)
-internal val AccentRed = Color(0xFFEF4444)
-internal val TextPrimary = Color(0xFFFFFFFF)
-internal val TextSecondary = Color(0xFFCBD5E1)
-internal val TextMuted = Color(0xFF94A3B8)
-
-private val OneTouchDarkColorScheme = darkColorScheme(
-    primary = AccentBlue,
-    onPrimary = BgDark,
-    secondary = AccentGreen,
-    onSecondary = BgDark,
-    error = AccentRed,
-    onError = TextPrimary,
-    background = BgDark,
-    onBackground = TextPrimary,
-    surface = SurfaceDark,
-    onSurface = TextPrimary,
-    surfaceVariant = SurfaceHighlight,
-    onSurfaceVariant = TextSecondary
-)
 
 private enum class ActiveSheet {
     NONE,
@@ -114,18 +107,12 @@ enum class CameraCaptureRequest {
     MENU_OFFLINE_CROP
 }
 
-@Composable
-fun OneTouchTranslatorTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = OneTouchDarkColorScheme,
-        content = content
-    )
-}
-
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OneTouchTranslatorScreen(
     viewModel: TranslatorViewModel,
     visionViewModel: VisionViewModel,
+    isCameraOverlayOpen: Boolean = false,
     onRequestPermission: () -> Unit,
     onRequestCameraCapture: (CameraCaptureRequest) -> Unit,
     onPickProductGallery: () -> Unit,
@@ -148,12 +135,51 @@ fun OneTouchTranslatorScreen(
 
     val hapticFeedback = LocalHapticFeedback.current
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var activeSheet by remember { mutableStateOf(ActiveSheet.NONE) }
     var textInputSeed by remember { mutableStateOf("") }
 
     val hasApiKey = remember(settings.customApiKey) { viewModel.hasEffectiveApiKey() }
     val effectiveGeminiKey = remember(settings.geminiApiKey) { viewModel.effectiveGeminiApiKey() }
     val hasGeminiApiKey = effectiveGeminiKey.isNotBlank()
+
+    val tabs = MainHomeTab.entries
+    val pagerState = rememberPagerState(initialPage = activeTab.ordinal) { tabs.size }
+    var programmaticTargetTab by remember { mutableStateOf<MainHomeTab?>(null) }
+
+    val menuBadge = remember(menuState.items.size, menuState.billSummary.totalQuantity) {
+        resolveMenuTabBadge(
+            recognizedCount = menuState.items.size,
+            selectedOrderQuantity = menuState.billSummary.totalQuantity
+        )
+    }
+
+    val topEngineBadge = remember(
+        activeTab,
+        isOnline,
+        gemmaState,
+        hasGeminiApiKey,
+        settings.translationMode,
+        settings.solarModel,
+        hasApiKey
+    ) {
+        resolveTopEngineBadge(
+            activeTab = activeTab,
+            isOnline = isOnline,
+            gemmaState = gemmaState,
+            hasGeminiApiKey = hasGeminiApiKey,
+            mode = settings.translationMode,
+            solarModel = settings.solarModel,
+            hasUpstageApiKey = hasApiKey
+        )
+    }
+
+    val swipeEnabled = shouldEnablePagerSwipe(
+        isProductCropping = productState is ProductUiState.Cropping,
+        hasPendingMenuCrop = menuState.pendingCropBitmap != null,
+        isCameraOverlayOpen = isCameraOverlayOpen,
+        isVoiceListening = uiState is TranslatorUiState.Listening
+    )
 
     LaunchedEffect(effectiveGeminiKey, settings.krwPer1000Vnd) {
         visionViewModel.syncSettings(
@@ -178,43 +204,84 @@ fun OneTouchTranslatorScreen(
         if (tab != MainHomeTab.VOICE_TRANSLATOR) {
             viewModel.cancelListeningToIdle()
         }
+        if (tab != activeTab) {
+            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+        programmaticTargetTab = tab
         visionViewModel.selectTab(tab)
+        coroutineScope.launch {
+            try {
+                if (pagerState.currentPage != tab.ordinal) {
+                    pagerState.animateScrollToPage(tab.ordinal)
+                }
+            } finally {
+                if (programmaticTargetTab == tab) {
+                    programmaticTargetTab = null
+                }
+            }
+        }
+    }
+
+    fun sendDraftToTranslator(draft: CrossTabTranslationDraft) {
+        switchTab(MainHomeTab.VOICE_TRANSLATOR)
+        viewModel.translateTextWithDirection(draft.text, draft.direction)
+    }
+
+    // Sync external activeTab changes (e.g., gallery picker callbacks in MainActivity) into HorizontalPager.
+    LaunchedEffect(activeTab) {
+        if (programmaticTargetTab == null && pagerState.currentPage != activeTab.ordinal) {
+            if (activeTab != MainHomeTab.VOICE_TRANSLATOR) {
+                viewModel.cancelListeningToIdle()
+            }
+            programmaticTargetTab = activeTab
+            try {
+                pagerState.animateScrollToPage(activeTab.ordinal)
+            } finally {
+                if (programmaticTargetTab == activeTab) {
+                    programmaticTargetTab = null
+                }
+            }
+        }
+    }
+
+    // Sync user swipe settlements back to ViewModel while keeping mic safely released on tab exit.
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { settledPage ->
+                if (programmaticTargetTab != null) return@collect
+                val settledTab = tabs.getOrNull(settledPage) ?: return@collect
+                if (settledTab != visionViewModel.activeTab.value) {
+                    if (settledTab != MainHomeTab.VOICE_TRANSLATOR) {
+                        viewModel.cancelListeningToIdle()
+                    }
+                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    visionViewModel.selectTab(settledTab)
+                }
+            }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = BgDark
+            color = TdsColors.canvasLayered
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .safeDrawingPadding()
-            ) {
-                TopStatusAndDirectionBar(
-                    activeTab = activeTab,
+            Column(modifier = Modifier.fillMaxSize()) {
+                TdsTopStatusBar(
                     isOnline = isOnline,
-                    gemmaState = gemmaState,
-                    mode = settings.translationMode,
-                    solarModel = settings.solarModel,
-                    hasApiKey = hasApiKey,
-                    direction = settings.direction,
-                    onToggleDirection = viewModel::toggleDirection,
+                    engineBadge = topEngineBadge,
                     onOpenSettings = { openSheet(ActiveSheet.SETTINGS) }
                 )
 
-                ModeSwitcherBar(
-                    activeTab = activeTab,
-                    menuItemCount = menuState.items.size,
-                    onSelectTab = ::switchTab
-                )
-
-                Box(
+                HorizontalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = 2,
+                    userScrollEnabled = swipeEnabled,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                ) {
-                    when (activeTab) {
+                ) { pageIndex ->
+                    when (tabs[pageIndex]) {
                         MainHomeTab.PRODUCT_TRANSLATE -> {
                             ProductTranslatorContent(
                                 state = productState,
@@ -228,6 +295,7 @@ fun OneTouchTranslatorScreen(
                                 onCloudFallback = {
                                     visionViewModel.retryProductWithCloudFallback(effectiveGeminiKey)
                                 },
+                                onSendToTranslator = ::sendDraftToTranslator,
                                 onOpenModelSettings = { openSheet(ActiveSheet.SETTINGS) }
                             )
                         }
@@ -249,6 +317,7 @@ fun OneTouchTranslatorScreen(
                                 onEditItem = visionViewModel::updateMenuItem,
                                 onDeleteItem = visionViewModel::deleteMenuItem,
                                 onSpeakOriginal = viewModel::speakVietnameseText,
+                                onSendToTranslator = ::sendDraftToTranslator,
                                 onResetQuantities = visionViewModel::resetQuantities,
                                 onClearAll = visionViewModel::clearAllMenuItems,
                                 onSetSplitCount = visionViewModel::setSplitCount,
@@ -258,69 +327,88 @@ fun OneTouchTranslatorScreen(
                         }
 
                         MainHomeTab.VOICE_TRANSLATOR -> {
-                            when (val state = uiState) {
-                                is TranslatorUiState.Idle -> {
-                                    IdleContent(
-                                        direction = settings.direction,
-                                        onStartRecording = { viewModel.startNewRecording(forceRestart = true) }
-                                    )
-                                }
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                VoiceTranslatorHeaderBar(
+                                    direction = settings.direction,
+                                    historyCount = historyEntries.size,
+                                    onToggleDirection = viewModel::toggleDirection,
+                                    onOpenTextInput = { openSheet(ActiveSheet.TEXT_INPUT) },
+                                    onOpenPhrasebook = { openSheet(ActiveSheet.PHRASEBOOK) },
+                                    onOpenHistory = { openSheet(ActiveSheet.HISTORY) }
+                                )
 
-                                is TranslatorUiState.Listening -> {
-                                    ListeningContent(
-                                        state = state,
-                                        direction = settings.direction,
-                                        onStopRecording = viewModel::finishRecordingAndTranslate
-                                    )
-                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                ) {
+                                    when (val state = uiState) {
+                                        is TranslatorUiState.Idle -> {
+                                            IdleContent(
+                                                direction = settings.direction,
+                                                onStartRecording = { viewModel.startNewRecording(forceRestart = true) }
+                                            )
+                                        }
 
-                                is TranslatorUiState.Translating -> {
-                                    TranslatingContent(
-                                        state = state,
-                                        direction = settings.direction
-                                    )
-                                }
+                                        is TranslatorUiState.Listening -> {
+                                            ListeningContent(
+                                                state = state,
+                                                direction = settings.direction,
+                                                onStopRecording = viewModel::finishRecordingAndTranslate
+                                            )
+                                        }
 
-                                is TranslatorUiState.Result -> {
-                                    ResultContent(
-                                        state = state,
-                                        isSpeaking = isSpeaking,
-                                        onToggleTts = viewModel::toggleTtsPlayback,
-                                        onStartNewRecording = { viewModel.startNewRecording(forceRestart = true) }
-                                    )
-                                }
+                                        is TranslatorUiState.Translating -> {
+                                            TranslatingContent(
+                                                state = state,
+                                                direction = settings.direction
+                                            )
+                                        }
 
-                                is TranslatorUiState.Error -> {
-                                    ErrorContent(
-                                        state = state,
-                                        onRetry = viewModel::retryLastTranslation,
-                                        onRecordAgain = { viewModel.startNewRecording(forceRestart = true) },
-                                        onStartOnDeviceVoice = viewModel::startOnDeviceFallbackRecording,
-                                        onOpenTextInput = {
-                                            openSheet(ActiveSheet.TEXT_INPUT, seedText = state.recognizedPreview.orEmpty())
-                                        },
-                                        onOpenPhrasebook = { openSheet(ActiveSheet.PHRASEBOOK) },
-                                        onOpenSettings = { openSheet(ActiveSheet.SETTINGS) },
-                                        onOpenOfflineSpeechSettings = {
-                                            SystemSettingsNavigator.openOfflineSpeechSettings(context)
-                                        },
-                                        onRequestPermission = onRequestPermission
-                                    )
+                                        is TranslatorUiState.Result -> {
+                                            ResultContent(
+                                                state = state,
+                                                isSpeaking = isSpeaking,
+                                                onToggleTts = viewModel::toggleTtsPlayback,
+                                                onEditSource = { sourceText ->
+                                                    openSheet(ActiveSheet.TEXT_INPUT, seedText = sourceText)
+                                                },
+                                                onStartNewRecording = { viewModel.startNewRecording(forceRestart = true) }
+                                            )
+                                        }
+
+                                        is TranslatorUiState.Error -> {
+                                            ErrorContent(
+                                                state = state,
+                                                onRetry = viewModel::retryLastTranslation,
+                                                onRecordAgain = { viewModel.startNewRecording(forceRestart = true) },
+                                                onStartOnDeviceVoice = viewModel::startOnDeviceFallbackRecording,
+                                                onOpenTextInput = {
+                                                    openSheet(
+                                                        ActiveSheet.TEXT_INPUT,
+                                                        seedText = state.recognizedPreview.orEmpty()
+                                                    )
+                                                },
+                                                onOpenPhrasebook = { openSheet(ActiveSheet.PHRASEBOOK) },
+                                                onOpenSettings = { openSheet(ActiveSheet.SETTINGS) },
+                                                onOpenOfflineSpeechSettings = {
+                                                    SystemSettingsNavigator.openOfflineSpeechSettings(context)
+                                                },
+                                                onRequestPermission = onRequestPermission
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                if (activeTab == MainHomeTab.VOICE_TRANSLATOR) {
-                    BottomQuickActionBar(
-                        historyCount = historyEntries.size,
-                        onOpenTextInput = { openSheet(ActiveSheet.TEXT_INPUT) },
-                        onOpenPhrasebook = { openSheet(ActiveSheet.PHRASEBOOK) },
-                        onOpenHistory = { openSheet(ActiveSheet.HISTORY) },
-                        onOpenSettings = { openSheet(ActiveSheet.SETTINGS) }
-                    )
-                }
+                TdsBottomNavigationBar(
+                    activeTab = activeTab,
+                    menuBadge = menuBadge,
+                    onSelectTab = ::switchTab
+                )
             }
         }
 
@@ -330,10 +418,10 @@ fun OneTouchTranslatorScreen(
             ImageCropperOverlay(
                 bitmap = croppingProduct.bitmap,
                 title = "번역할 상품 영역 크롭",
-                subtitle = "베트남어 성조가 뭉개지지 않도록 글자가 있는 영역만 드래그해 주세요.",
-                confirmLabel = "이 영역 상품 번역하기 (최대 1024px)",
+                subtitle = "베트남어 성조가 잘 보이도록 글자 영역만 드래그해 주세요.",
+                confirmLabel = "이 영역 상품 번역하기",
                 initialCrop = NormalizedRect.DEFAULT_PRODUCT,
-                accentColor = AccentBlue,
+                accentColor = TdsColors.blue500,
                 onRotate90 = visionViewModel::rotateProductCropBitmap,
                 onConfirmCrop = visionViewModel::confirmProductCrop,
                 onCancel = visionViewModel::resetProductToIdle
@@ -346,10 +434,10 @@ fun OneTouchTranslatorScreen(
             ImageCropperOverlay(
                 bitmap = pendingMenuCropBitmap,
                 title = "오프라인 메뉴 영역 크롭 (3~5개)",
-                subtitle = "한 번에 3~5개 메뉴와 가격만 크게 잘라내면 정확도가 높아집니다.",
-                confirmLabel = "이 영역 메뉴 추출 및 누적 추가",
+                subtitle = "한 번에 3~5개 메뉴와 가격만 크게 잘라내면 더 정확해요.",
+                confirmLabel = "이 영역 메뉴 추출하고 추가하기",
                 initialCrop = NormalizedRect.DEFAULT_MENU_SECTION,
-                accentColor = AccentAmber,
+                accentColor = TdsColors.orange600,
                 onRotate90 = visionViewModel::rotateMenuCropBitmap,
                 onConfirmCrop = visionViewModel::confirmMenuSectionCrop,
                 onCancel = visionViewModel::cancelMenuCrop
@@ -433,303 +521,359 @@ fun OneTouchTranslatorScreen(
 }
 
 @Composable
-private fun TopStatusAndDirectionBar(
-    activeTab: MainHomeTab,
+private fun TdsTopStatusBar(
     isOnline: Boolean,
-    gemmaState: GemmaModelLoadState,
-    mode: TranslationMode,
-    solarModel: SolarModel,
-    hasApiKey: Boolean,
-    direction: TranslationDirection,
-    onToggleDirection: () -> Unit,
+    engineBadge: EngineStatusBadge,
     onOpenSettings: () -> Unit
 ) {
-    val activeDecision = remember(mode, isOnline, hasApiKey) {
-        HybridModeRouter.decideVoicePipeline(mode, isOnline, hasApiKey)
-    }
-
-    val (secondBadgeLabel, secondBadgeColor) = if (activeTab == MainHomeTab.VOICE_TRANSLATOR) {
-        val label = when (mode) {
-            TranslationMode.AUTO ->
-                if (activeDecision.pipeline == VoicePipeline.SOLAR_CLOUD_STT) {
-                    "자동 · ${solarModel.shortBadge}"
-                } else {
-                    "자동 · 온디바이스"
-                }
-            TranslationMode.ONLINE_SOLAR -> solarModel.shortBadge
-            TranslationMode.OFFLINE_ON_DEVICE -> "온디바이스 전용"
-        }
-        val color = when {
-            mode == TranslationMode.OFFLINE_ON_DEVICE -> AccentAmber
-            activeDecision.pipeline == VoicePipeline.SOLAR_CLOUD_STT -> AccentBlue
-            else -> AccentAmber
-        }
-        label to color
-    } else {
-        gemmaBadgeStatus(gemmaState)
-    }
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .background(TdsColors.canvasLayered)
+            .statusBarsPadding()
+            .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Network online/offline badge
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(SurfaceDark)
-                    .border(
-                        width = 1.dp,
-                        color = (if (isOnline) AccentGreen else AccentAmber).copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(999.dp)
-                    )
-                    .padding(horizontal = 9.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (isOnline) AccentGreen else AccentAmber)
-                )
-                Text(
-                    text = if (isOnline) "온라인" else "오프라인",
-                    color = if (isOnline) AccentGreen else AccentAmber,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
-            }
+            TdsBadge(
+                text = if (isOnline) "온라인" else "오프라인",
+                tone = if (isOnline) TdsBadgeTone.SUCCESS else TdsBadgeTone.WARNING,
+                showDot = true,
+                contentDescription = if (isOnline) "네트워크 온라인 상태" else "네트워크 오프라인 상태"
+            )
 
-            // On-device VLM load status badge (or voice engine badge on Voice tab)
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(secondBadgeColor.copy(alpha = 0.14f))
-                    .border(1.dp, secondBadgeColor.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
-                    .clickable(onClick = onOpenSettings)
-                    .padding(horizontal = 9.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    text = secondBadgeLabel,
-                    color = secondBadgeColor,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
-            }
+            TdsBadge(
+                text = engineBadge.label,
+                tone = engineBadge.tone,
+                onClick = onOpenSettings,
+                contentDescription = "${engineBadge.label}, 탭하여 설정 열기"
+            )
         }
 
         Spacer(modifier = Modifier.width(6.dp))
 
-        if (activeTab == MainHomeTab.VOICE_TRANSLATOR) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(SurfaceDark)
-                    .border(1.dp, SurfaceHighlight, RoundedCornerShape(999.dp))
-                    .clickable(onClick = onToggleDirection)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = "${direction.sourceFlag} ${direction.shortLabel} ${direction.targetFlag}",
-                    color = TextPrimary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Icon(
-                    imageVector = SwapHorizVector,
-                    contentDescription = "번역 방향 전환",
-                    tint = AccentBlue,
-                    modifier = Modifier.size(13.dp)
-                )
-            }
-        } else {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(SurfaceDark)
-                    .border(1.dp, SurfaceHighlight, RoundedCornerShape(999.dp))
-                    .clickable(onClick = onOpenSettings)
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Icon(
-                    imageVector = SettingsVector,
-                    contentDescription = "모델 및 API 설정",
-                    tint = TextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
+        Box(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(TdsColors.white)
+                .border(1.dp, TdsColors.grey200, CircleShape)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "통역 및 AI 모델 설정"
+                }
+                .clickable(onClick = onOpenSettings),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = SettingsVector,
+                contentDescription = null,
+                tint = TdsColors.grey700,
+                modifier = Modifier.size(19.dp)
+            )
         }
     }
 }
 
 @Composable
-private fun ModeSwitcherBar(
-    activeTab: MainHomeTab,
-    menuItemCount: Int,
-    onSelectTab: (MainHomeTab) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 8.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(SurfaceDark)
-            .border(1.dp, SurfaceHighlight, RoundedCornerShape(14.dp))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        MainHomeTab.entries.forEach { tab ->
-            val selected = tab == activeTab
-            val icon = when (tab) {
-                MainHomeTab.PRODUCT_TRANSLATE -> ProductBoxVector
-                MainHomeTab.MENU_CALCULATOR -> ReceiptVector
-                MainHomeTab.VOICE_TRANSLATOR -> MicVector
-            }
-            val label = if (tab == MainHomeTab.MENU_CALCULATOR && menuItemCount > 0) {
-                "${tab.title} ($menuItemCount)"
-            } else {
-                tab.title
-            }
-            val activeTint = when (tab) {
-                MainHomeTab.PRODUCT_TRANSLATE -> AccentBlue
-                MainHomeTab.MENU_CALCULATOR -> AccentGreen
-                MainHomeTab.VOICE_TRANSLATOR -> AccentAmber
-            }
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (selected) activeTint.copy(alpha = 0.2f) else Color.Transparent)
-                    .border(
-                        width = if (selected) 1.dp else 0.dp,
-                        color = if (selected) activeTint.copy(alpha = 0.65f) else Color.Transparent,
-                        shape = RoundedCornerShape(10.dp)
-                    )
-                    .clickable { onSelectTab(tab) }
-                    .padding(vertical = 9.dp, horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = if (selected) activeTint else TextMuted,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = label,
-                    color = if (selected) TextPrimary else TextMuted,
-                    fontSize = 12.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-private fun gemmaBadgeStatus(state: GemmaModelLoadState): Pair<String, Color> = when (state) {
-    GemmaModelLoadState.NotInstalled -> "Gemma 4 · 미설치" to AccentAmber
-    is GemmaModelLoadState.Downloading -> "Gemma 4 · ${state.progressPercent}%" to AccentBlue
-    GemmaModelLoadState.Importing -> "Gemma 4 · 불러오는 중" to AccentBlue
-    is GemmaModelLoadState.InstalledIdle -> "Gemma 4 · 대기" to AccentGreen
-    is GemmaModelLoadState.Loading ->
-        (if (state.tryingGpu) "Gemma 4 · GPU 로딩" else "Gemma 4 · CPU 로딩") to AccentBlue
-    is GemmaModelLoadState.Ready -> "Gemma 4 · ${state.backend.badgeLabel}" to AccentGreen
-    is GemmaModelLoadState.Inferring -> "Gemma 4 · 추론 중" to AccentBlue
-    is GemmaModelLoadState.Error -> "Gemma 4 · 오류" to AccentRed
-}
-
-@Composable
-private fun BottomQuickActionBar(
+private fun VoiceTranslatorHeaderBar(
+    direction: TranslationDirection,
     historyCount: Int,
+    onToggleDirection: () -> Unit,
     onOpenTextInput: () -> Unit,
     onOpenPhrasebook: () -> Unit,
-    onOpenHistory: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenHistory: () -> Unit
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(SurfaceDark.copy(alpha = 0.92f))
-            .border(width = 1.dp, color = SurfaceHighlight, shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        QuickActionButton(
-            icon = KeyboardVector,
-            label = "직접 입력",
-            tint = AccentBlue,
-            onClick = onOpenTextInput,
-            modifier = Modifier.weight(1f)
-        )
-        QuickActionButton(
-            icon = BookVector,
-            label = "회화집",
-            tint = AccentGreen,
-            onClick = onOpenPhrasebook,
-            modifier = Modifier.weight(1f)
-        )
-        QuickActionButton(
-            icon = HistoryVector,
-            label = if (historyCount > 0) "기록 ($historyCount)" else "기록",
-            tint = TextSecondary,
-            onClick = onOpenHistory,
-            modifier = Modifier.weight(1f)
-        )
-        QuickActionButton(
-            icon = SettingsVector,
-            label = "설정",
-            tint = TextSecondary,
-            onClick = onOpenSettings,
-            modifier = Modifier.weight(1f)
-        )
+        TdsCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "번역 방향 전환, 현재 ${direction.fullLabel}"
+                },
+            cornerRadius = TdsRadius.lg,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.Center,
+            onClick = onToggleDirection
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "${direction.sourceFlag} ${direction.sourceKoreanName}",
+                    color = TdsColors.grey900,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                    textAlign = TextAlign.Center
+                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(TdsColors.blue50),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = SwapHorizVector,
+                        contentDescription = null,
+                        tint = TdsColors.blue500,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                Text(
+                    text = "${direction.targetFlag} ${direction.targetKoreanName}",
+                    color = TdsColors.grey900,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            VoiceToolButton(
+                icon = KeyboardVector,
+                label = "직접 입력",
+                tint = TdsColors.blue500,
+                onClick = onOpenTextInput,
+                modifier = Modifier.weight(1f)
+            )
+            VoiceToolButton(
+                icon = BookVector,
+                label = "회화집",
+                tint = TdsColors.green500,
+                onClick = onOpenPhrasebook,
+                modifier = Modifier.weight(1f)
+            )
+            VoiceToolButton(
+                icon = HistoryVector,
+                label = if (historyCount > 0) "기록 $historyCount" else "기록",
+                tint = TdsColors.grey700,
+                onClick = onOpenHistory,
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
 }
 
 @Composable
-private fun QuickActionButton(
+private fun VoiceToolButton(
     icon: ImageVector,
     label: String,
     tint: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.96f else 1f,
+        animationSpec = tween(durationMillis = 100),
+        label = "voiceToolScale"
+    )
+    Row(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .minimumInteractiveComponentSize()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .height(40.dp)
+            .clip(RoundedCornerShape(TdsRadius.md))
+            .background(TdsColors.white)
+            .border(1.dp, TdsColors.grey200, RoundedCornerShape(TdsRadius.md))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = label,
+            contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(21.dp)
+            modifier = Modifier.size(16.dp)
         )
+        Spacer(modifier = Modifier.width(5.dp))
         Text(
             text = label,
-            color = TextSecondary,
-            fontSize = 11.sp,
+            color = TdsColors.grey800,
+            fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun TdsBottomNavigationBar(
+    activeTab: MainHomeTab,
+    menuBadge: MenuTabBadge?,
+    onSelectTab: (MainHomeTab) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(TdsColors.white)
+            .navigationBarsPadding()
+    ) {
+        HorizontalDivider(thickness = 1.dp, color = TdsColors.grey200)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MainHomeTab.entries.forEach { tab ->
+                val isSelected = tab == activeTab
+                val icon = when (tab) {
+                    MainHomeTab.PRODUCT_TRANSLATE -> ProductBoxVector
+                    MainHomeTab.MENU_CALCULATOR -> ReceiptVector
+                    MainHomeTab.VOICE_TRANSLATOR -> MicVector
+                }
+                val tabBadge = if (tab == MainHomeTab.MENU_CALCULATOR) menuBadge else null
+                TdsBottomNavItem(
+                    icon = icon,
+                    label = tab.title,
+                    selected = isSelected,
+                    badge = tabBadge,
+                    onClick = { onSelectTab(tab) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TdsBottomNavItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    badge: MenuTabBadge?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = tween(durationMillis = 100),
+        label = "bottomNavScale"
+    )
+    val pillColor by animateColorAsState(
+        targetValue = if (selected) TdsColors.blue50 else Color.Transparent,
+        animationSpec = tween(durationMillis = 160),
+        label = "bottomNavPill"
+    )
+    val iconColor by animateColorAsState(
+        targetValue = if (selected) TdsColors.blue500 else TdsColors.grey500,
+        animationSpec = tween(durationMillis = 160),
+        label = "bottomNavIcon"
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) TdsColors.grey900 else TdsColors.grey500,
+        animationSpec = tween(durationMillis = 160),
+        label = "bottomNavLabel"
+    )
+    val a11yLabel = if (badge != null) "$label, ${badge.accessibilityLabel}" else label
+
+    Column(
+        modifier = modifier
+            .heightIn(min = 60.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(TdsRadius.md))
+            .semantics(mergeDescendants = true) {
+                this.selected = selected
+                this.role = Role.Tab
+                this.contentDescription = a11yLabel
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .width(56.dp)
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(TdsRadius.pill))
+                    .background(pillColor),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconColor,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            if (badge != null) {
+                val badgeBg = if (badge.isOrderSelection) TdsColors.green500 else TdsColors.blue500
+                val displayText = if (badge.count > 99) "99+" else badge.count.toString()
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 2.dp, y = (-3).dp)
+                        .heightIn(min = 18.dp)
+                        .clip(RoundedCornerShape(TdsRadius.pill))
+                        .background(badgeBg)
+                        .border(1.5.dp, TdsColors.white, RoundedCornerShape(TdsRadius.pill))
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = displayText,
+                        color = TdsColors.white,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = label,
+            color = labelColor,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1
         )
     }
@@ -741,6 +885,13 @@ private fun IdleContent(
     onStartRecording: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val micScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = tween(durationMillis = 120),
+        label = "idleMicScale"
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -749,40 +900,60 @@ private fun IdleContent(
                 indication = null,
                 onClick = onStartRecording
             )
-            .padding(horizontal = 28.dp),
+            .padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(116.dp)
-                .clip(CircleShape)
-                .background(SurfaceDark)
-                .border(2.dp, AccentBlue.copy(alpha = 0.45f), CircleShape),
-            contentAlignment = Alignment.Center
+        TdsCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Icon(
-                imageVector = MicVector,
-                contentDescription = "마이크 준비",
-                tint = AccentBlue,
-                modifier = Modifier.size(48.dp)
+            Box(
+                modifier = Modifier
+                    .graphicsLayer {
+                        scaleX = micScale
+                        scaleY = micScale
+                    }
+                    .size(112.dp)
+                    .clip(CircleShape)
+                    .background(TdsColors.blue50)
+                    .border(2.dp, TdsColors.blue100, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(78.dp)
+                        .clip(CircleShape)
+                        .background(TdsColors.blue500),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = MicVector,
+                        contentDescription = "마이크 탭하여 통역 시작",
+                        tint = TdsColors.white,
+                        modifier = Modifier.size(38.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "화면을 탭해 통역을 시작해 보세요",
+                color = TdsColors.grey900,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "${direction.sourceKoreanName}로 말씀하시면 ${direction.targetKoreanName}로 바로 번역해요",
+                color = TdsColors.grey700,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                textAlign = TextAlign.Center
             )
         }
-        Spacer(modifier = Modifier.height(24.dp))
-        Text(
-            text = "화면을 탭하여 통역 시작",
-            color = TextPrimary,
-            fontSize = 23.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = "${direction.sourceKoreanName}로 말씀하면 ${direction.targetKoreanName}로 번역됩니다",
-            color = TextMuted,
-            fontSize = 14.sp,
-            textAlign = TextAlign.Center
-        )
     }
 }
 
@@ -832,15 +1003,20 @@ private fun ListeningContent(
     )
 
     val accentColor = when {
-        state.speechDetected -> AccentGreen
-        state.activePipeline == VoicePipeline.ON_DEVICE_STT_MLKIT -> AccentAmber
-        else -> AccentBlue
+        state.speechDetected -> TdsColors.green500
+        state.activePipeline == VoicePipeline.ON_DEVICE_STT_MLKIT -> TdsColors.orange600
+        else -> TdsColors.blue500
+    }
+    val statusTone = when {
+        state.speechDetected -> TdsBadgeTone.SUCCESS
+        state.activePipeline == VoicePipeline.ON_DEVICE_STT_MLKIT -> TdsBadgeTone.WARNING
+        else -> TdsBadgeTone.PRIMARY
     }
 
     val pipelineBadge = when (state.activePipeline) {
-        VoicePipeline.SOLAR_CLOUD_STT -> "음성인식 → Upstage Solar"
+        VoicePipeline.SOLAR_CLOUD_STT -> "음성인식 → Upstage Solar (온라인 번역)"
         VoicePipeline.ON_DEVICE_STT_MLKIT ->
-            if (state.isAutoFallback) "온디바이스 자동 폴백" else "온디바이스 음성인식"
+            if (state.isAutoFallback) "온디바이스 자동 폴백 (ML Kit)" else "온디바이스 음성인식 (ML Kit)"
     }
 
     Column(
@@ -851,7 +1027,7 @@ private fun ListeningContent(
                 indication = null,
                 onClick = onStopRecording
             )
-            .padding(horizontal = 24.dp, vertical = 18.dp),
+            .padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -859,70 +1035,71 @@ private fun ListeningContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            StatusPill(
+            TdsBadge(
                 text = if (state.speechDetected) "음성 감지됨" else "${direction.sourceKoreanName} 듣는 중",
-                accentColor = accentColor
+                tone = statusTone,
+                showDot = true
             )
-            StatusPill(
+            TdsBadge(
                 text = formatElapsedSeconds(state.elapsedSeconds),
-                accentColor = TextSecondary
+                tone = TdsBadgeTone.NEUTRAL
             )
         }
 
         Spacer(modifier = Modifier.height(10.dp))
         Text(
             text = pipelineBadge,
-            color = if (state.activePipeline == VoicePipeline.ON_DEVICE_STT_MLKIT) AccentAmber else AccentBlue,
+            color = accentColor,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold
         )
 
-        Spacer(modifier = Modifier.height(26.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
         Box(
-            modifier = Modifier.size(196.dp),
+            modifier = Modifier.size(188.dp),
             contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
-                    .size(184.dp)
+                    .size(176.dp)
                     .scale(0.75f + outerPulse * 0.45f)
                     .clip(CircleShape)
-                    .background(accentColor.copy(alpha = (1f - outerPulse) * 0.24f))
+                    .background(accentColor.copy(alpha = (1f - outerPulse) * 0.18f))
             )
             Box(
                 modifier = Modifier
-                    .size(138.dp)
-                    .scale(breathingScale + smoothedAmplitude * 0.25f)
+                    .size(134.dp)
+                    .scale(breathingScale + smoothedAmplitude * 0.22f)
                     .clip(CircleShape)
-                    .background(accentColor.copy(alpha = 0.18f))
+                    .background(accentColor.copy(alpha = 0.12f))
                     .border(
                         width = 2.dp,
-                        color = accentColor.copy(alpha = 0.65f),
+                        color = accentColor.copy(alpha = 0.35f),
                         shape = CircleShape
                     )
             )
             Box(
                 modifier = Modifier
-                    .size(96.dp)
+                    .size(92.dp)
                     .clip(CircleShape)
                     .background(accentColor),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = MicVector,
-                    contentDescription = "녹음 중",
-                    tint = BgDark,
-                    modifier = Modifier.size(44.dp)
+                    contentDescription = "녹음 중, 탭하여 종료",
+                    tint = TdsColors.white,
+                    modifier = Modifier.size(42.dp)
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
         Row(
-            modifier = Modifier.height(54.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.height(48.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val weights = listOf(0.55f, 0.78f, 0.92f, 1.0f, 0.92f, 0.78f, 0.55f)
@@ -930,30 +1107,27 @@ private fun ListeningContent(
                 val motion = ((sin(wavePhase + index * 0.85f) + 1f) / 2f)
                 val heightFraction = (0.18f + smoothedAmplitude * 0.82f * weight) *
                     (0.72f + motion * 0.28f)
-                val barHeight = (10f + 42f * heightFraction.coerceIn(0f, 1f)).dp
+                val barHeight = (8f + 38f * heightFraction.coerceIn(0f, 1f)).dp
                 Box(
                     modifier = Modifier
-                        .width(9.dp)
+                        .width(8.dp)
                         .height(barHeight)
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(RoundedCornerShape(4.dp))
                         .background(accentColor)
                 )
             }
         }
 
         if (state.partialTranscript.isNotBlank()) {
-            Spacer(modifier = Modifier.height(16.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(SurfaceDark)
-                    .border(1.dp, SurfaceHighlight, RoundedCornerShape(14.dp))
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            Spacer(modifier = Modifier.height(14.dp))
+            TdsCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = TdsRadius.lg,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 Text(
                     text = state.partialTranscript,
-                    color = TextPrimary,
+                    color = TdsColors.grey900,
                     fontSize = 15.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth()
@@ -961,32 +1135,22 @@ private fun ListeningContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
         Text(
-            text = "말씀하세요... 탭하여 종료",
-            color = TextPrimary,
-            fontSize = 22.sp,
+            text = "말씀하세요... 탭하면 끝나요",
+            color = TdsColors.grey900,
+            fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(SurfaceDark)
-                .border(1.dp, SurfaceHighlight, RoundedCornerShape(999.dp))
-                .padding(horizontal = 14.dp, vertical = 7.dp)
-        ) {
-            Text(
-                text = "말이 끝나고 1.2초 후 자동 번역됩니다",
-                color = TextSecondary,
-                fontSize = 13.sp,
-                textAlign = TextAlign.Center
-            )
-        }
+        TdsBadge(
+            text = "말씀이 끝나면 1.2초 뒤 자동으로 번역해요",
+            tone = TdsBadgeTone.NEUTRAL
+        )
     }
 }
 
@@ -995,11 +1159,16 @@ private fun TranslatingContent(
     state: TranslatorUiState.Translating,
     direction: TranslationDirection
 ) {
-    val engineColor = engineAccentColor(state.engine)
-    val badgeText = if (state.engine == TranslationEngine.SOLAR) {
-        "${state.solarModel.shortBadge} 번역 중"
+    val engineTone = engineBadgeTone(state.engine)
+    val progressColor = if (state.engine == TranslationEngine.SOLAR) {
+        TdsColors.blue500
     } else {
-        "${state.engine.badgeLabel} 번역 엔진"
+        TdsColors.orange600
+    }
+    val badgeText = if (state.engine == TranslationEngine.SOLAR) {
+        "Upstage Solar · ${state.solarModel.shortBadge}"
+    } else {
+        "${state.engine.badgeLabel} (ML Kit)"
     }
     Column(
         modifier = Modifier
@@ -1008,37 +1177,34 @@ private fun TranslatingContent(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(68.dp),
-            color = engineColor,
-            trackColor = SurfaceHighlight,
-            strokeWidth = 6.dp
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        MiniBadge(text = badgeText, color = engineColor)
-        Spacer(modifier = Modifier.height(14.dp))
-        Text(
-            text = "${direction.targetKoreanName}로 번역 중...",
-            color = TextPrimary,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center
-        )
-        if (state.previewText.isNotBlank()) {
-            Spacer(modifier = Modifier.height(12.dp))
+        TdsCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(56.dp),
+                color = progressColor,
+                trackColor = TdsColors.grey100,
+                strokeWidth = 5.dp
+            )
+            TdsBadge(text = badgeText, tone = engineTone)
             Text(
-                text = "\"${state.previewText}\"",
-                color = TextSecondary,
-                fontSize = 15.sp,
+                text = "${direction.targetKoreanName}로 번역하고 있어요",
+                color = TdsColors.grey900,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center
             )
-        } else {
-            Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "잠시만 기다려 주세요",
-                color = TextSecondary,
-                fontSize = 15.sp,
-                textAlign = TextAlign.Center
+                text = if (state.previewText.isNotBlank()) "\"${state.previewText}\"" else "잠시만 기다려 주세요",
+                color = TdsColors.grey700,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -1049,6 +1215,7 @@ private fun ResultContent(
     state: TranslatorUiState.Result,
     isSpeaking: Boolean,
     onToggleTts: () -> Unit,
+    onEditSource: (String) -> Unit,
     onStartNewRecording: () -> Unit
 ) {
     val backgroundInteraction = remember { MutableInteractionSource() }
@@ -1064,7 +1231,12 @@ private fun ResultContent(
         }
     }
 
-    val engineColor = engineAccentColor(state.engine)
+    val engineTone = engineBadgeTone(state.engine)
+    val cardBorderColor = when (state.engine) {
+        TranslationEngine.SOLAR -> TdsColors.blue100
+        TranslationEngine.ON_DEVICE -> TdsColors.yellow500.copy(alpha = 0.6f)
+        TranslationEngine.PHRASEBOOK -> TdsColors.green500.copy(alpha = 0.45f)
+    }
     val rotationAngle by animateFloatAsState(
         targetValue = if (isFlipped) 180f else 0f,
         animationSpec = tween(durationMillis = 280),
@@ -1079,7 +1251,7 @@ private fun ResultContent(
                 indication = null,
                 onClick = onStartNewRecording
             )
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(
@@ -1088,41 +1260,29 @@ private fun ResultContent(
         ) {
             val engineBadgeText = when {
                 state.isAutoFallback -> "${state.engine.badgeLabel} (자동 폴백)"
-                !state.solarModelLabel.isNullOrBlank() -> state.solarModelLabel
+                !state.solarModelLabel.isNullOrBlank() -> "Upstage Solar · ${state.solarModelLabel}"
                 else -> state.engine.badgeLabel
             }
-            MiniBadge(
-                text = engineBadgeText,
-                color = engineColor
+            TdsBadge(text = engineBadgeText, tone = engineTone)
+            TdsBadge(
+                text = "${state.direction.targetFlag} ${state.direction.targetKoreanName} 보여주기",
+                tone = TdsBadgeTone.SUCCESS
             )
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(SurfaceDark)
-                    .border(1.dp, AccentGreen.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 12.dp, vertical = 5.dp)
-            ) {
-                Text(
-                    text = "${state.direction.targetFlag} ${state.direction.targetKoreanName} (보여주세요)",
-                    color = AccentGreen,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
         }
 
         // Only the target translation card flips 180 degrees so the user's controls stay upright.
-        Box(
+        TdsCard(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(vertical = 14.dp)
-                .graphicsLayer { rotationZ = rotationAngle }
-                .clip(RoundedCornerShape(22.dp))
-                .background(SurfaceDark.copy(alpha = 0.72f))
-                .border(1.5.dp, engineColor.copy(alpha = 0.38f), RoundedCornerShape(22.dp))
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-            contentAlignment = Alignment.Center
+                .padding(vertical = 12.dp)
+                .graphicsLayer { rotationZ = rotationAngle },
+            borderColor = cardBorderColor,
+            borderWidth = 1.5.dp,
+            cornerRadius = TdsRadius.xl,
+            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Column(
                 modifier = Modifier
@@ -1133,10 +1293,10 @@ private fun ResultContent(
             ) {
                 Text(
                     text = state.targetText,
-                    color = TextPrimary,
-                    fontSize = 36.sp,
+                    color = TdsColors.grey900,
+                    fontSize = 33.sp,
                     fontWeight = FontWeight.Bold,
-                    lineHeight = 46.sp,
+                    lineHeight = 44.sp,
                     textAlign = TextAlign.Center
                 )
             }
@@ -1144,110 +1304,79 @@ private fun ResultContent(
 
         Column(
             modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (state.sourceText.isNotBlank()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(SurfaceDark)
-                        .border(1.dp, SurfaceHighlight, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 16.dp, vertical = 11.dp)
+                        .clip(RoundedCornerShape(TdsRadius.md))
+                        .background(TdsColors.white)
+                        .border(1.dp, TdsColors.grey200, RoundedCornerShape(TdsRadius.md))
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Text(
                         text = state.sourceText,
-                        color = TextSecondary,
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp,
+                        color = TdsColors.grey700,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                Spacer(modifier = Modifier.height(12.dp))
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Button(
+                TdsButton(
+                    text = if (isSpeaking) "음성 중지" else "음성 듣기",
                     onClick = onToggleTts,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isSpeaking) AccentGreen else AccentBlue,
-                        contentColor = BgDark
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 13.dp),
-                    modifier = Modifier.weight(1.35f)
-                ) {
-                    Icon(
-                        imageVector = VolumeUpVector,
-                        contentDescription = if (isSpeaking) "음성 중지" else "음성 듣기",
-                        modifier = Modifier.size(19.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (isSpeaking) "음성 중지" else "음성 듣기",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                }
+                    size = TdsButtonSize.LARGE,
+                    variant = if (isSpeaking) TdsButtonVariant.FILL_SUCCESS else TdsButtonVariant.FILL_PRIMARY,
+                    leadingIcon = VolumeUpVector,
+                    modifier = Modifier.weight(1.2f)
+                )
+                TdsButton(
+                    text = "문장 수정",
+                    onClick = { onEditSource(state.sourceText) },
+                    size = TdsButtonSize.LARGE,
+                    variant = TdsButtonVariant.WEAK_PRIMARY,
+                    leadingIcon = EditVector,
+                    modifier = Modifier.weight(1f)
+                )
+            }
 
-                OutlinedButton(
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TdsButton(
+                    text = if (showCopied) "복사했어요" else "복사",
                     onClick = {
                         clipboard.setText(AnnotatedString(state.targetText))
                         showCopied = true
                     },
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 13.dp),
+                    size = TdsButtonSize.MEDIUM,
+                    variant = if (showCopied) TdsButtonVariant.WEAK_SUCCESS else TdsButtonVariant.OUTLINE_NEUTRAL,
+                    leadingIcon = if (showCopied) CheckVector else CopyVector,
                     modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = if (showCopied) CheckVector else CopyVector,
-                        contentDescription = "복사",
-                        tint = if (showCopied) AccentGreen else TextSecondary,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = if (showCopied) "복사됨" else "복사",
-                        color = if (showCopied) AccentGreen else TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                }
-
-                OutlinedButton(
+                )
+                TdsButton(
+                    text = if (isFlipped) "원래대로" else "180° 뒤집기",
                     onClick = { isFlipped = !isFlipped },
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 13.dp),
+                    size = TdsButtonSize.MEDIUM,
+                    variant = if (isFlipped) TdsButtonVariant.WEAK_WARNING else TdsButtonVariant.OUTLINE_NEUTRAL,
+                    leadingIcon = FlipVector,
                     modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = FlipVector,
-                        contentDescription = "180도 뒤집기",
-                        tint = if (isFlipped) AccentAmber else TextSecondary,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = if (isFlipped) "원래대로" else "뒤집기",
-                        color = if (isFlipped) AccentAmber else TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                }
+                )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
             Text(
-                text = "화면 빈 곳을 탭하면 새 녹음 시작",
-                color = TextMuted,
+                text = "화면 빈 곳을 탭하면 새로 녹음을 시작해요",
+                color = TdsColors.grey500,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center
             )
@@ -1271,230 +1400,172 @@ private fun ErrorContent(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 20.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(72.dp)
-                .clip(CircleShape)
-                .background(AccentRed.copy(alpha = 0.16f))
-                .border(2.dp, AccentRed.copy(alpha = 0.6f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "!",
-                color = AccentRed,
-                fontSize = 36.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = if (state.needsPermission) "권한 확인 필요" else "통역 안내",
-            color = AccentAmber,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Text(
-            text = state.message,
-            color = TextPrimary,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Medium,
-            lineHeight = 26.sp,
-            textAlign = TextAlign.Center
-        )
-
-        if (!state.recognizedPreview.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(SurfaceDark)
-                    .border(1.dp, AccentBlue.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-            ) {
-                Text(
-                    text = "인식된 문장: \"${state.recognizedPreview}\"",
-                    color = TextPrimary,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        if (!state.fallbackHint.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(SurfaceDark)
-                    .border(1.dp, AccentAmber.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-            ) {
-                Text(
-                    text = state.fallbackHint,
-                    color = TextSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(22.dp))
-
-        if (state.canRetry) {
-            Button(
-                onClick = onRetry,
-                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = BgDark),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(imageVector = RefreshVector, contentDescription = "재전송", modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(text = "인식된 문장 재전송 (다시 말하기 불필요)", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-
-        if (state.needsPermission) {
-            Button(
-                onClick = onRequestPermission,
-                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = BgDark),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(imageVector = MicVector, contentDescription = "마이크 권한 허용", modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(text = "마이크 권한 허용", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-
-        if (state.offerOnDeviceVoiceRetry && !state.needsPermission) {
-            Button(
-                onClick = onStartOnDeviceVoice,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (state.canRetry) AccentAmber else AccentGreen,
-                    contentColor = BgDark
-                ),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(imageVector = MicVector, contentDescription = "온디바이스 음성", modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(text = "온디바이스 모드로 바로 다시 말하기", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-
-        if (state.offerDirectTextInput) {
-            OutlinedButton(
-                onClick = onOpenTextInput,
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 13.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(imageVector = KeyboardVector, contentDescription = "직접 입력", tint = AccentBlue, modifier = Modifier.size(19.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(text = "텍스트 직접 입력하여 즉시 번역", color = AccentBlue, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-
-        if (state.offerVoicePackSettings) {
-            OutlinedButton(
-                onClick = onOpenOfflineSpeechSettings,
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 13.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(text = "기기 오프라인 음성팩 설정 열기", color = AccentAmber, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-
-        if (state.offerModelDownloadSettings || state.offerApiKeySettings) {
-            OutlinedButton(
-                onClick = onOpenSettings,
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 13.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(imageVector = SettingsVector, contentDescription = "설정", tint = AccentGreen, modifier = Modifier.size(19.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (state.offerModelDownloadSettings) "설정에서 오프라인 번역 모델 다운로드" else "설정에서 API 키 확인",
-                    color = AccentGreen,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-
-        Row(
+        TdsCard(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (!state.needsPermission) {
-                OutlinedButton(
-                    onClick = onRecordAgain,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f)
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(TdsColors.red50),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = WarningVector,
+                    contentDescription = "안내",
+                    tint = TdsColors.red600,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+
+            TdsBadge(
+                text = if (state.needsPermission) "권한 확인 필요" else "통역 안내",
+                tone = if (state.needsPermission) TdsBadgeTone.WARNING else TdsBadgeTone.DANGER
+            )
+
+            Text(
+                text = state.message,
+                color = TdsColors.grey900,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 24.sp,
+                textAlign = TextAlign.Center
+            )
+
+            if (!state.recognizedPreview.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(TdsRadius.md))
+                        .background(TdsColors.blue50)
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    Text(text = "다시 녹음", color = TextSecondary, fontSize = 13.sp)
+                    Text(
+                        text = "인식된 문장: \"${state.recognizedPreview}\"",
+                        color = TdsColors.blue700,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
-            OutlinedButton(
-                onClick = onOpenPhrasebook,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.weight(1f)
+
+            if (!state.fallbackHint.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(TdsRadius.md))
+                        .background(TdsColors.yellow50)
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = state.fallbackHint,
+                        color = TdsColors.grey800,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            if (state.canRetry) {
+                TdsButton(
+                    text = "인식된 문장 다시 번역하기",
+                    onClick = onRetry,
+                    size = TdsButtonSize.LARGE,
+                    variant = TdsButtonVariant.FILL_PRIMARY,
+                    leadingIcon = RefreshVector,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            if (state.needsPermission) {
+                TdsButton(
+                    text = "마이크 권한 허용하기",
+                    onClick = onRequestPermission,
+                    size = TdsButtonSize.LARGE,
+                    variant = TdsButtonVariant.FILL_PRIMARY,
+                    leadingIcon = MicVector,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            if (state.offerOnDeviceVoiceRetry && !state.needsPermission) {
+                TdsButton(
+                    text = "온디바이스 음성으로 다시 말하기",
+                    onClick = onStartOnDeviceVoice,
+                    size = TdsButtonSize.LARGE,
+                    variant = if (state.canRetry) TdsButtonVariant.WEAK_WARNING else TdsButtonVariant.FILL_SUCCESS,
+                    leadingIcon = MicVector,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            if (state.offerDirectTextInput) {
+                TdsButton(
+                    text = "텍스트 직접 입력하기",
+                    onClick = onOpenTextInput,
+                    size = TdsButtonSize.LARGE,
+                    variant = TdsButtonVariant.WEAK_PRIMARY,
+                    leadingIcon = KeyboardVector,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            if (state.offerVoicePackSettings) {
+                TdsButton(
+                    text = "기기 오프라인 음성팩 설정 열기",
+                    onClick = onOpenOfflineSpeechSettings,
+                    size = TdsButtonSize.MEDIUM,
+                    variant = TdsButtonVariant.WEAK_WARNING,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            if (state.offerModelDownloadSettings || state.offerApiKeySettings) {
+                TdsButton(
+                    text = if (state.offerModelDownloadSettings) "설정에서 오프라인 모델 다운로드" else "설정에서 API 키 확인",
+                    onClick = onOpenSettings,
+                    size = TdsButtonSize.MEDIUM,
+                    variant = TdsButtonVariant.WEAK_SUCCESS,
+                    leadingIcon = SettingsVector,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(text = "오프라인 회화집", color = AccentGreen, fontSize = 13.sp)
+                if (!state.needsPermission) {
+                    TdsButton(
+                        text = "다시 녹음",
+                        onClick = onRecordAgain,
+                        size = TdsButtonSize.MEDIUM,
+                        variant = TdsButtonVariant.OUTLINE_NEUTRAL,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                TdsButton(
+                    text = "오프라인 회화집",
+                    onClick = onOpenPhrasebook,
+                    size = TdsButtonSize.MEDIUM,
+                    variant = TdsButtonVariant.WEAK_NEUTRAL,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
-    }
-}
-
-@Composable
-private fun StatusPill(text: String, accentColor: Color) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(SurfaceDark)
-            .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
-            .padding(horizontal = 14.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(9.dp)
-                .clip(CircleShape)
-                .background(accentColor)
-        )
-        Text(
-            text = text,
-            color = accentColor,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold
-        )
     }
 }
 

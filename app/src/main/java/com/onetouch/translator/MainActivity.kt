@@ -26,9 +26,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.onetouch.translator.ui.CameraCaptureOverlay
 import com.onetouch.translator.ui.CameraCaptureRequest
 import com.onetouch.translator.ui.OneTouchTranslatorScreen
-import com.onetouch.translator.ui.OneTouchTranslatorTheme
 import com.onetouch.translator.ui.TranslatorViewModel
 import com.onetouch.translator.ui.VisionViewModel
+import com.onetouch.translator.ui.theme.OneTouchTranslatorTheme
 import com.onetouch.translator.vision.MainHomeTab
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -113,10 +113,17 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val darkBarStyle = SystemBarStyle.dark(Color.parseColor("#0B0F17"))
+        val statusBarStyle = SystemBarStyle.light(
+            Color.TRANSPARENT,
+            Color.parseColor("#D1D6DB")
+        )
+        val navBarStyle = SystemBarStyle.light(
+            Color.WHITE,
+            Color.parseColor("#E5E8EB")
+        )
         enableEdgeToEdge(
-            statusBarStyle = darkBarStyle,
-            navigationBarStyle = darkBarStyle
+            statusBarStyle = statusBarStyle,
+            navigationBarStyle = navBarStyle
         )
 
         setContent {
@@ -126,6 +133,7 @@ class MainActivity : ComponentActivity() {
                 OneTouchTranslatorScreen(
                     viewModel = viewModel,
                     visionViewModel = visionViewModel,
+                    isCameraOverlayOpen = cameraReq != null,
                     onRequestPermission = ::handlePermissionRequestFromUi,
                     onRequestCameraCapture = ::handleCameraRequestFromUi,
                     onPickProductGallery = { productGalleryLauncher.launch("image/*") },
@@ -142,12 +150,12 @@ class MainActivity : ComponentActivity() {
                             "상품 촬영" to "베트남어 라벨이나 성분표가 선명하게 나오도록 찍어 주세요."
                         CameraCaptureRequest.MENU_HYBRID ->
                             if (allowMulti) {
-                                "메뉴판 촬영 (여러 장 가능)" to "촬영 후 완료를 누르면 1536px JPEG 80%로 전체 추출합니다."
+                                "메뉴판 촬영 (여러 장 가능)" to "촬영 후 완료를 누르면 메뉴 전체를 한 번에 정리해요."
                             } else {
-                                "메뉴판 촬영 (오프라인 크롭)" to "촬영 후 3~5개 메뉴 영역을 크롭해 누적 추가합니다."
+                                "메뉴판 촬영 (오프라인 크롭)" to "촬영 후 3~5개 메뉴 영역을 크롭해 누적 추가해요."
                             }
                         CameraCaptureRequest.MENU_OFFLINE_CROP ->
-                            "메뉴 영역 촬영 (오프라인)" to "촬영 후 3~5개 항목을 확대 크롭해 Gemma 4로 추출합니다."
+                            "메뉴 영역 촬영 (오프라인)" to "촬영 후 3~5개 항목을 크게 크롭해 Gemma 4로 추출해요."
                     }
 
                     CameraCaptureOverlay(

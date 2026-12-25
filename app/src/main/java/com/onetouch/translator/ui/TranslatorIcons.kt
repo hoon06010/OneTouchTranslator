@@ -759,3 +759,34 @@ internal val FlashVector: ImageVector by lazy {
         }
     }.build()
 }
+
+internal val SendTranslateVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "SendTranslateVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(4f, 5f)
+            horizontalLineTo(20f)
+            verticalLineTo(15f)
+            horizontalLineTo(10f)
+            lineTo(5f, 19f)
+            verticalLineTo(15f)
+            horizontalLineTo(4f)
+            close()
+            moveTo(9f, 10f)
+            horizontalLineTo(16f)
+            moveTo(13f, 7.5f)
+            lineTo(16f, 10f)
+            lineTo(13f, 12.5f)
+        }
+    }.build()
+}

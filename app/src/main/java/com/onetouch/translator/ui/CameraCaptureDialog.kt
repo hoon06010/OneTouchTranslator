@@ -24,8 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,12 +48,19 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.onetouch.translator.ui.theme.TdsBadge
+import com.onetouch.translator.ui.theme.TdsBadgeTone
+import com.onetouch.translator.ui.theme.TdsButton
+import com.onetouch.translator.ui.theme.TdsButtonSize
+import com.onetouch.translator.ui.theme.TdsButtonVariant
+import com.onetouch.translator.ui.theme.TdsColors
+import com.onetouch.translator.ui.theme.TdsRadius
 import java.io.File
 
 /**
  * Full-screen CameraX capture overlay supporting:
  * - Single-shot capture (`allowMultiple = false`) for product labels & offline menu crops.
- * - Multi-page capture (`allowMultiple = true`) for online Gemini menu parsing.
+ * - Multi-page capture (`allowMultiple = true`) for online Gemini Vision menu parsing.
  */
 @Composable
 internal fun CameraCaptureOverlay(
@@ -112,7 +117,7 @@ internal fun CameraCaptureOverlay(
                     imageCapture
                 )
             }.onFailure { err ->
-                cameraError = err.message ?: "카메라를 초기화할 수 없습니다."
+                cameraError = err.message ?: "카메라를 준비하지 못했어요."
             }
         }
         providerFuture.addListener(listener, mainExecutor)
@@ -128,7 +133,6 @@ internal fun CameraCaptureOverlay(
         cameraError = null
 
         val capturesDir = File(context.cacheDir, "captures").apply { mkdirs() }
-        // Retain only recent raw captures to keep cache usage bounded.
         capturesDir.listFiles()
             ?.sortedByDescending { it.lastModified() }
             ?.drop(12)
@@ -153,7 +157,7 @@ internal fun CameraCaptureOverlay(
 
                 override fun onError(exception: ImageCaptureException) {
                     isCapturing = false
-                    cameraError = exception.message ?: "사진 촬영에 실패했습니다. 다시 시도해 주세요."
+                    cameraError = exception.message ?: "사진을 찍지 못했어요. 다시 시도해 주세요."
                 }
             }
         )
@@ -168,7 +172,7 @@ internal fun CameraCaptureOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(TdsColors.darkViewport)
     ) {
         AndroidView(
             factory = { previewView },
@@ -185,7 +189,7 @@ internal fun CameraCaptureOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.58f))
+                    .background(Color.Black.copy(alpha = 0.6f))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -194,7 +198,7 @@ internal fun CameraCaptureOverlay(
                     Icon(
                         imageVector = CloseVector,
                         contentDescription = "카메라 닫기",
-                        tint = Color.White
+                        tint = TdsColors.white
                     )
                 }
 
@@ -204,13 +208,13 @@ internal fun CameraCaptureOverlay(
                 ) {
                     Text(
                         text = title,
-                        color = Color.White,
+                        color = TdsColors.white,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = subtitle,
-                        color = TextSecondary,
+                        color = TdsColors.grey200,
                         fontSize = 11.sp,
                         textAlign = TextAlign.Center
                     )
@@ -218,9 +222,9 @@ internal fun CameraCaptureOverlay(
 
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(SurfaceDark.copy(alpha = 0.85f))
-                        .border(1.dp, SurfaceHighlight, RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(TdsRadius.pill))
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(TdsRadius.pill))
                         .clickable {
                             flashMode = when (flashMode) {
                                 ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_ON
@@ -235,7 +239,7 @@ internal fun CameraCaptureOverlay(
                     Icon(
                         imageVector = FlashVector,
                         contentDescription = flashLabel,
-                        tint = if (flashMode == ImageCapture.FLASH_MODE_ON) AccentAmber else Color.White,
+                        tint = if (flashMode == ImageCapture.FLASH_MODE_ON) TdsColors.yellow500 else TdsColors.white,
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
@@ -244,7 +248,7 @@ internal fun CameraCaptureOverlay(
                             ImageCapture.FLASH_MODE_OFF -> "OFF"
                             else -> "AUTO"
                         },
-                        color = if (flashMode == ImageCapture.FLASH_MODE_ON) AccentAmber else Color.White,
+                        color = if (flashMode == ImageCapture.FLASH_MODE_ON) TdsColors.yellow500 else TdsColors.white,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -259,8 +263,8 @@ internal fun CameraCaptureOverlay(
                     .padding(horizontal = 28.dp, vertical = 32.dp)
                     .border(
                         width = 1.5.dp,
-                        color = Color.White.copy(alpha = 0.35f),
-                        shape = RoundedCornerShape(18.dp)
+                        color = Color.White.copy(alpha = 0.38f),
+                        shape = RoundedCornerShape(TdsRadius.xl)
                     ),
                 contentAlignment = Alignment.TopCenter
             ) {
@@ -268,13 +272,13 @@ internal fun CameraCaptureOverlay(
                     Box(
                         modifier = Modifier
                             .padding(16.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(AccentRed.copy(alpha = 0.85f))
+                            .clip(RoundedCornerShape(TdsRadius.md))
+                            .background(TdsColors.red600.copy(alpha = 0.9f))
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
                         Text(
                             text = errorText,
-                            color = Color.White,
+                            color = TdsColors.white,
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center
                         )
@@ -296,30 +300,17 @@ internal fun CameraCaptureOverlay(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        MiniBadge(
+                        TdsBadge(
                             text = "촬영됨 ${capturedUris.size}장",
-                            color = AccentGreen
+                            tone = TdsBadgeTone.SUCCESS
                         )
-                        Button(
+                        TdsButton(
+                            text = "완료 (${capturedUris.size}장 분석)",
                             onClick = { onCapturedUris(capturedUris.toList()) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AccentGreen,
-                                contentColor = BgDark
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(
-                                imageVector = CheckVector,
-                                contentDescription = "촬영 완료",
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "완료 (${capturedUris.size}장 분석)",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
-                        }
+                            size = TdsButtonSize.MEDIUM,
+                            variant = TdsButtonVariant.FILL_SUCCESS,
+                            leadingIcon = CheckVector
+                        )
                     }
                     Spacer(modifier = Modifier.height(14.dp))
                 }
@@ -329,10 +320,9 @@ internal fun CameraCaptureOverlay(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Gallery shortcut
                     Column(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(TdsRadius.md))
                             .clickable(onClick = onOpenGallery)
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
@@ -340,39 +330,37 @@ internal fun CameraCaptureOverlay(
                         Icon(
                             imageVector = ImageGalleryVector,
                             contentDescription = "갤러리",
-                            tint = Color.White,
+                            tint = TdsColors.white,
                             modifier = Modifier.size(26.dp)
                         )
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text(text = "갤러리", color = Color.White, fontSize = 11.sp)
+                        Text(text = "갤러리", color = TdsColors.white, fontSize = 11.sp)
                     }
 
-                    // Shutter button
                     Box(
                         modifier = Modifier
                             .size(76.dp)
                             .clip(CircleShape)
-                            .border(4.dp, Color.White, CircleShape)
+                            .border(4.dp, TdsColors.white, CircleShape)
                             .clickable(enabled = !isCapturing, onClick = ::takePhoto)
                             .padding(6.dp)
                             .clip(CircleShape)
-                            .background(if (isCapturing) TextMuted else Color.White),
+                            .background(if (isCapturing) TdsColors.grey400 else TdsColors.white),
                         contentAlignment = Alignment.Center
                     ) {
                         if (isCapturing) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(28.dp),
                                 strokeWidth = 3.dp,
-                                color = BgDark
+                                color = TdsColors.blue500
                             )
                         }
                     }
 
-                    // Placeholder / undo last photo for multi-capture
                     if (allowMultiple && capturedUris.isNotEmpty()) {
                         Column(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(TdsRadius.md))
                                 .clickable { capturedUris.removeAt(capturedUris.lastIndex) }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
@@ -380,11 +368,11 @@ internal fun CameraCaptureOverlay(
                             Icon(
                                 imageVector = DeleteVector,
                                 contentDescription = "마지막 사진 취소",
-                                tint = AccentAmber,
+                                tint = TdsColors.yellow500,
                                 modifier = Modifier.size(24.dp)
                             )
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text(text = "취소", color = AccentAmber, fontSize = 11.sp)
+                            Text(text = "취소", color = TdsColors.yellow500, fontSize = 11.sp)
                         }
                     } else {
                         Spacer(modifier = Modifier.width(56.dp))
