@@ -76,4 +76,4 @@ UI 전체는 **TDS Mobile 디자인 시스템**(`ui/theme/TdsTokens.kt`, `ui/the
 
 - 산출물: `app/build/outputs/apk/debug/app-debug.apk`
 - 테스트 리포트: `app/build/reports/tests/testDebugUnitTest/index.html`
-- 주요 기술 스택: Kotlin `2.4.21`, Jetpack Compose (BOM `2024.10.01`), Material 3, MVVM, CameraX `1.4.1`, `ExifInterface 1.3.7`, Google AI Edge `LiteRT-LM` (`litertlm-android:0.19.1`), Gemini 2.5 Flash REST API, Upstage Solar API, ML Kit Translate `17.0.3`, `kotlinx-serialization-json 1.7.3`, OkHttp `4.12.0`, compileSdk/targetSdk `35`, minSdk `26`.
+- 주요 기술 스택: Kotlin `2.4.21`, Jetpack Compose (BOM `2024.10.01`), Material 3, MVVM, CameraX `1.4.1`, `ExifInterface 1.3.7`, Google AI Edge `LiteRT-LM` (`litertlm-android:0.21.0`), Gemini 2.5 Flash REST API, Upstage Solar API, ML Kit Translate `17.0.3`, `kotlinx-serialization-json 1.7.3`, OkHttp `4.12.0`, compileSdk/targetSdk `35`, minSdk `26`.

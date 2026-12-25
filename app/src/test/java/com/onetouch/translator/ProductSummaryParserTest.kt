@@ -65,4 +65,26 @@ class ProductSummaryParserTest {
         )
         assertFalse(noneFound.hasCautionAlert)
     }
+
+    @Test
+    fun parseProductSummaryOrNull_stripsGemma4ThoughtChannelAndRejectsEmptyPayloads() {
+        val withLeakedThought = """
+            <|turn>model
+            <|channel>thought
+            Let's inspect the Vietnamese label: Trà xanh không độ.
+            <channel|>{"product_name_and_type":"무가당 녹차 음료","key_features":"깔끔한 베트남 병 녹차","precautions":"카페인 함유","original_text":"Trà xanh không độ"}<turn|>
+        """.trimIndent()
+
+        val parsed = VisionOutputParsers.parseProductSummaryOrNull(withLeakedThought)
+        requireNotNull(parsed)
+        assertEquals("무가당 녹차 음료", parsed.productNameAndType)
+        assertEquals("Trà xanh không độ", parsed.originalText)
+
+        // Blank, unclosed thought-only, or empty JSON object must return null so fallback triggers
+        assertEquals(null, VisionOutputParsers.parseProductSummaryOrNull(""))
+        assertEquals(null, VisionOutputParsers.parseProductSummaryOrNull("<|channel>thought\nstill thinking..."))
+        assertEquals(null, VisionOutputParsers.parseProductSummaryOrNull("{}"))
+        assertFalse(VisionOutputParsers.isValidMenuJsonPayload("<|channel>thought\ntruncated"))
+        assertTrue(VisionOutputParsers.isValidMenuJsonPayload("<|channel>thought\nok<channel|>{\"currency\":\"VND\",\"items\":[]}"))
+    }
 }

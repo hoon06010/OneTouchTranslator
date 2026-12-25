@@ -85,6 +85,11 @@ class GemmaModelFileManager(
         call.execute().use { response ->
             val code = response.code
             if (code == 416) {
+                val remoteTotal = parseContentRangeTotal(response.header("Content-Range"))
+                if (remoteTotal >= MIN_VALID_MODEL_BYTES && existingBytes == remoteTotal) {
+                    onProgress(existingBytes, remoteTotal)
+                    return@use finalizeDownloadedPartFile(part)
+                }
                 // Range not satisfiable: restart from scratch cleanly.
                 part.delete()
                 existingBytes = 0L
@@ -138,23 +143,27 @@ class GemmaModelFileManager(
                 }
             }
 
-            if (part.length() < MIN_VALID_MODEL_BYTES) {
-                error("다운로드된 모델 크기가 비정상적으로 작습니다 (${part.length()} bytes).")
-            }
-
-            if (primaryModelFile.exists()) {
-                primaryModelFile.delete()
-            }
-            if (!part.renameTo(primaryModelFile)) {
-                part.copyTo(primaryModelFile, overwrite = true)
-                part.delete()
-            }
-
-            LocalModelFileInfo(
-                absolutePath = primaryModelFile.absolutePath,
-                sizeBytes = primaryModelFile.length()
-            )
+            finalizeDownloadedPartFile(part)
         }
+    }
+
+    private fun finalizeDownloadedPartFile(part: File): LocalModelFileInfo {
+        if (part.length() < MIN_VALID_MODEL_BYTES) {
+            error("다운로드된 모델 크기가 비정상적으로 작습니다 (${part.length()} bytes).")
+        }
+
+        if (primaryModelFile.exists()) {
+            primaryModelFile.delete()
+        }
+        if (!part.renameTo(primaryModelFile)) {
+            part.copyTo(primaryModelFile, overwrite = true)
+            part.delete()
+        }
+
+        return LocalModelFileInfo(
+            absolutePath = primaryModelFile.absolutePath,
+            sizeBytes = primaryModelFile.length()
+        )
     }
 
     /**
@@ -222,11 +231,16 @@ class GemmaModelFileManager(
         const val GEMMA_4_E4B_DOWNLOAD_URL =
             "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/gemma-4-E4B-it.litertlm?download=true"
 
-        // Actual Gemma 4 E4B LiteRT-LM artifact is ~3.65 GB; enforce sanity floor of 100 MB.
+        // Actual Gemma 4 E4B LiteRT-LM artifact is ~3.49 GB (3,486,040,064 bytes); enforce sanity floor of 100 MB.
         private const val MIN_VALID_MODEL_BYTES = 100L * 1024L * 1024L
-        private const val EXPECTED_APPROX_SIZE_BYTES = 3_831_500_000L
+        private const val EXPECTED_APPROX_SIZE_BYTES = 3_486_040_064L
         private const val BUFFER_SIZE_BYTES = 256 * 1024
         private const val PROGRESS_THROTTLE_MS = 250L
+
+        internal fun parseContentRangeTotal(contentRange: String?): Long {
+            if (contentRange.isNullOrBlank()) return -1L
+            return contentRange.substringAfterLast('/', "").trim().toLongOrNull() ?: -1L
+        }
 
         internal fun defaultDownloadClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)

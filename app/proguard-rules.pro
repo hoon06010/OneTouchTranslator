@@ -37,5 +37,6 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# LiteRT-LM's native code looks up these classes and methods by name.
+# LiteRT-LM and LiteRT native JNI code looks up these classes and methods by name.
 -keep class com.google.ai.edge.litertlm.** { *; }
+-keep class com.google.ai.edge.litert.** { *; }

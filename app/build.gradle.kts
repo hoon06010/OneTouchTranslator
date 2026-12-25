@@ -109,8 +109,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.google.mlkit:translate:17.0.3")
 
-    // On-device VLM (LiteRT-LM for Gemma 4 E4B) - 0.19.1 uses Java 21 bytecode (major 65)
-    implementation("com.google.ai.edge.litertlm:litertlm-android:0.19.1")
+    // On-device VLM (LiteRT-LM for Gemma 4 E4B; gemma-4-E4B-it.litertlm requires runtime >= 0.20.0)
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
 
     // CameraX & EXIF orientation handling
     implementation("androidx.camera:camera-core:1.4.1")

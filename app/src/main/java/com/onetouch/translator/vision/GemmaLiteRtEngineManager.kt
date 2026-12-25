@@ -9,10 +9,12 @@ import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.ResponseFormat
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -21,45 +23,167 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+
+internal data class LiteRtEngineSpec(
+    val modelPath: String,
+    val backend: GemmaActiveBackend,
+    val maxNumTokens: Int,
+    val maxNumImages: Int,
+    val cacheDir: String
+)
+
+internal data class LiteRtConversationSpec(
+    val systemInstruction: String,
+    val maxOutputTokens: Int,
+    val enableResponseFormat: Boolean
+)
+
+internal interface LiteRtConversationHandle {
+    suspend fun streamMultimodalReply(
+        imageFilePath: String,
+        userPrompt: String,
+        responseJsonSchema: String?
+    ): String
+
+    fun cancelProcess()
+    fun close()
+}
+
+internal interface LiteRtEngineHandle {
+    fun createConversation(spec: LiteRtConversationSpec): LiteRtConversationHandle
+    fun close()
+}
+
+internal fun interface LiteRtEngineFactory {
+    fun createAndInitialize(spec: LiteRtEngineSpec): LiteRtEngineHandle
+}
+
+private class RealLiteRtConversationHandle(
+    private val conversation: Conversation
+) : LiteRtConversationHandle {
+
+    override suspend fun streamMultimodalReply(
+        imageFilePath: String,
+        userPrompt: String,
+        responseJsonSchema: String?
+    ): String {
+        val contents = Contents.of(
+            Content.ImageFile(imageFilePath),
+            Content.Text(userPrompt)
+        )
+        val format = responseJsonSchema?.let { schema -> ResponseFormat.json(schema) }
+        val replyBuilder = StringBuilder()
+        conversation.sendMessageStream(
+            contents = contents,
+            responseFormat = format
+        ).collect { chunk ->
+            replyBuilder.append(GemmaLiteRtEngineManager.extractTextFromMessage(chunk))
+        }
+        return replyBuilder.toString()
+    }
+
+    override fun cancelProcess() {
+        conversation.cancelProcess()
+    }
+
+    override fun close() {
+        conversation.close()
+    }
+}
+
+private class RealLiteRtEngineHandle(
+    private val engine: Engine
+) : LiteRtEngineHandle {
+
+    override fun createConversation(spec: LiteRtConversationSpec): LiteRtConversationHandle {
+        val config = ConversationConfig(
+            systemInstruction = Contents.of(spec.systemInstruction),
+            samplerConfig = SamplerConfig(topK = 10, topP = 0.9, temperature = 0.2),
+            maxOutputToken = spec.maxOutputTokens,
+            thinkingConfig = ThinkingConfig(enableThinking = false, thinkingTokenBudget = 0),
+            enableResponseFormat = spec.enableResponseFormat
+        )
+        return RealLiteRtConversationHandle(engine.createConversation(config))
+    }
+
+    override fun close() {
+        engine.close()
+    }
+}
+
+private object RealLiteRtEngineFactory : LiteRtEngineFactory {
+    override fun createAndInitialize(spec: LiteRtEngineSpec): LiteRtEngineHandle {
+        val (textBackend, visionBackend) = when (spec.backend) {
+            GemmaActiveBackend.GPU -> Backend.GPU() to Backend.GPU()
+            GemmaActiveBackend.HYBRID_GPU_VISION -> Backend.CPU() to Backend.GPU()
+            GemmaActiveBackend.CPU_FALLBACK -> Backend.CPU() to Backend.CPU()
+        }
+        val config = EngineConfig(
+            modelPath = spec.modelPath,
+            backend = textBackend,
+            visionBackend = visionBackend,
+            maxNumTokens = spec.maxNumTokens,
+            maxNumImages = spec.maxNumImages,
+            cacheDir = spec.cacheDir
+        )
+        val candidate = Engine(config)
+        // Store handle only after initialize() succeeds so close() is never invoked on a failed Engine.
+        candidate.initialize()
+        return RealLiteRtEngineHandle(candidate)
+    }
+}
 
 /**
  * Owns the single LiteRT-LM `Engine` instance for on-device `Gemma 4 E4B` multimodal inference.
  *
  * Threading & lifecycle invariants (required by LiteRT-LM):
  * - All `Engine` and `Conversation` calls execute on a dedicated single-thread executor under [mutex].
- * - `Engine.initialize()` always tries `Backend.GPU()` first and automatically falls back to `Backend.CPU()`.
+ * - `Engine.initialize()` tries `GPU (text+vision)` -> `HYBRID_GPU_VISION (CPU text + GPU vision)` -> `CPU_FALLBACK`,
+ *   with an explicit `maxNumTokens = 4096` cap to avoid 32K KV-cache OOM on mobile devices.
  * - Never calls `close()` on an `Engine` whose `initialize()` threw.
- * - Each multimodal request creates and closes its own one-shot `Conversation` in a `finally` block
- *   so image tokens do not accumulate across scans.
+ * - Each multimodal attempt creates and closes its own fresh one-shot `Conversation` in a `finally` block
+ *   (with `enableResponseFormat = true` when using `ResponseFormat.json`, and a brand-new unconstrained
+ *   `Conversation` on retry) so failed turns never leave a dangling image in conversation history.
  */
-class GemmaLiteRtEngineManager(
-    context: Context,
-    private val onStateChanged: (GemmaModelLoadState) -> Unit
+class GemmaLiteRtEngineManager internal constructor(
+    private val cacheDirProvider: () -> String,
+    private val onStateChanged: (GemmaModelLoadState) -> Unit,
+    private val engineFactory: LiteRtEngineFactory,
+    dispatcher: CoroutineDispatcher? = null
 ) {
-    private val appContext = context.applicationContext
-    private val executor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "GemmaLiteRtEngineThread").apply { isDaemon = true }
+    constructor(
+        context: Context,
+        onStateChanged: (GemmaModelLoadState) -> Unit
+    ) : this(
+        cacheDirProvider = { context.applicationContext.cacheDir.absolutePath },
+        onStateChanged = onStateChanged,
+        engineFactory = RealLiteRtEngineFactory,
+        dispatcher = null
+    )
+
+    private val ownedExecutor: ExecutorService? = if (dispatcher == null) {
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "GemmaLiteRtEngineThread").apply { isDaemon = true }
+        }
+    } else {
+        null
     }
-    private val engineDispatcher = executor.asCoroutineDispatcher()
+    private val engineDispatcher: CoroutineDispatcher =
+        dispatcher ?: checkNotNull(ownedExecutor).asCoroutineDispatcher()
     private val lifecycleScope = CoroutineScope(SupervisorJob() + engineDispatcher)
     private val mutex = Mutex()
 
-    private var engine: Engine? = null
+    private var engine: LiteRtEngineHandle? = null
     private var loadedModelPath: String? = null
     private var activeBackend: GemmaActiveBackend? = null
-    private var activeConversation: Conversation? = null
+    private var activeConversation: LiteRtConversationHandle? = null
 
     suspend fun ensureLoaded(modelPath: String): GemmaActiveBackend = withContext(engineDispatcher) {
         mutex.withLock {
-            val currentEngine = engine
-            val currentBackend = activeBackend
-            if (currentEngine != null && loadedModelPath == modelPath && currentBackend != null) {
-                return@withLock currentBackend
-            }
-
-            releaseLocked()
-            return@withLock initializeWithGpuFallbackLocked(modelPath)
+            ensureLoadedLocked(modelPath)
         }
     }
 
@@ -67,38 +191,18 @@ class GemmaLiteRtEngineManager(
         modelPath: String,
         imageFilePath: String
     ): Pair<ProductTranslationSummary, GemmaActiveBackend> = withContext(engineDispatcher) {
+        validateInputImageFile(imageFilePath)
         mutex.withLock {
-            val backendUsed = ensureLoadedLocked(modelPath)
-            val rawResponse = try {
-                runMultimodalPromptLocked(
-                    backend = backendUsed,
-                    imageFilePath = imageFilePath,
-                    systemInstruction = PRODUCT_SYSTEM_INSTRUCTION,
-                    userPrompt = PRODUCT_USER_PROMPT,
-                    responseJsonSchema = PRODUCT_RESPONSE_JSON_SCHEMA,
-                    maxOutputTokens = 640
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (gpuFailure: Throwable) {
-                if (backendUsed == GemmaActiveBackend.GPU) {
-                    Log.w(TAG, "GPU multimodal inference failed; retrying on CPU fallback", gpuFailure)
-                    releaseLocked()
-                    val cpuBackend = initializeCpuOnlyLocked(modelPath)
-                    val retryResponse = runMultimodalPromptLocked(
-                        backend = cpuBackend,
-                        imageFilePath = imageFilePath,
-                        systemInstruction = PRODUCT_SYSTEM_INSTRUCTION,
-                        userPrompt = PRODUCT_USER_PROMPT,
-                        responseJsonSchema = PRODUCT_RESPONSE_JSON_SCHEMA,
-                        maxOutputTokens = 640
-                    )
-                    return@withLock VisionOutputParsers.parseProductSummary(retryResponse) to cpuBackend
-                }
-                throw gpuFailure
-            }
-
-            VisionOutputParsers.parseProductSummary(rawResponse) to (activeBackend ?: backendUsed)
+            executeWithCpuFallbackLocked(
+                modelPath = modelPath,
+                imageFilePath = imageFilePath,
+                systemInstruction = PRODUCT_SYSTEM_INSTRUCTION,
+                userPrompt = PRODUCT_USER_PROMPT,
+                responseJsonSchema = PRODUCT_RESPONSE_JSON_SCHEMA,
+                maxOutputTokens = PRODUCT_MAX_OUTPUT_TOKENS,
+                emptyOutputErrorMessage = "온디바이스 모델이 상품 정보를 추출하지 못했습니다. 글자가 선명하게 보이도록 영역을 다시 크롭해 주세요.",
+                parseAndValidate = { raw -> VisionOutputParsers.parseProductSummaryOrNull(raw) }
+            )
         }
     }
 
@@ -106,38 +210,24 @@ class GemmaLiteRtEngineManager(
         modelPath: String,
         imageFilePath: String
     ): Pair<MenuParseResponse, GemmaActiveBackend> = withContext(engineDispatcher) {
+        validateInputImageFile(imageFilePath)
         mutex.withLock {
-            val backendUsed = ensureLoadedLocked(modelPath)
-            val rawResponse = try {
-                runMultimodalPromptLocked(
-                    backend = backendUsed,
-                    imageFilePath = imageFilePath,
-                    systemInstruction = MENU_SYSTEM_INSTRUCTION,
-                    userPrompt = MENU_USER_PROMPT,
-                    responseJsonSchema = MENU_RESPONSE_JSON_SCHEMA,
-                    maxOutputTokens = 1024
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (gpuFailure: Throwable) {
-                if (backendUsed == GemmaActiveBackend.GPU) {
-                    Log.w(TAG, "GPU menu crop inference failed; retrying on CPU fallback", gpuFailure)
-                    releaseLocked()
-                    val cpuBackend = initializeCpuOnlyLocked(modelPath)
-                    val retryResponse = runMultimodalPromptLocked(
-                        backend = cpuBackend,
-                        imageFilePath = imageFilePath,
-                        systemInstruction = MENU_SYSTEM_INSTRUCTION,
-                        userPrompt = MENU_USER_PROMPT,
-                        responseJsonSchema = MENU_RESPONSE_JSON_SCHEMA,
-                        maxOutputTokens = 1024
-                    )
-                    return@withLock VisionOutputParsers.parseMenuResponse(retryResponse) to cpuBackend
+            executeWithCpuFallbackLocked(
+                modelPath = modelPath,
+                imageFilePath = imageFilePath,
+                systemInstruction = MENU_SYSTEM_INSTRUCTION,
+                userPrompt = MENU_USER_PROMPT,
+                responseJsonSchema = MENU_RESPONSE_JSON_SCHEMA,
+                maxOutputTokens = MENU_MAX_OUTPUT_TOKENS,
+                emptyOutputErrorMessage = "온디바이스 모델이 메뉴 응답을 생성하지 못했습니다. 3~5개 메뉴만 확대해 다시 크롭해 주세요.",
+                parseAndValidate = { raw ->
+                    if (VisionOutputParsers.isValidMenuJsonPayload(raw)) {
+                        VisionOutputParsers.parseMenuResponse(raw)
+                    } else {
+                        null
+                    }
                 }
-                throw gpuFailure
-            }
-
-            VisionOutputParsers.parseMenuResponse(rawResponse) to (activeBackend ?: backendUsed)
+            )
         }
     }
 
@@ -161,9 +251,55 @@ class GemmaLiteRtEngineManager(
             mutex.withLock {
                 releaseLocked()
             }
-            executor.shutdown()
+            ownedExecutor?.shutdown()
         }.invokeOnCompletion {
             lifecycleScope.cancel()
+        }
+    }
+
+    private suspend fun <T : Any> executeWithCpuFallbackLocked(
+        modelPath: String,
+        imageFilePath: String,
+        systemInstruction: String,
+        userPrompt: String,
+        responseJsonSchema: String,
+        maxOutputTokens: Int,
+        emptyOutputErrorMessage: String,
+        parseAndValidate: (String) -> T?
+    ): Pair<T, GemmaActiveBackend> {
+        val backendUsed = ensureLoadedLocked(modelPath)
+        return try {
+            val result = runValidatedMultimodalPromptLocked(
+                backend = backendUsed,
+                imageFilePath = imageFilePath,
+                systemInstruction = systemInstruction,
+                userPrompt = userPrompt,
+                responseJsonSchema = responseJsonSchema,
+                maxOutputTokens = maxOutputTokens,
+                emptyOutputErrorMessage = emptyOutputErrorMessage,
+                parseAndValidate = parseAndValidate
+            )
+            result to (activeBackend ?: backendUsed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (gpuFailure: Throwable) {
+            if (backendUsed != GemmaActiveBackend.CPU_FALLBACK) {
+                Log.w(TAG, "Multimodal inference on $backendUsed failed; retrying on CPU_FALLBACK", gpuFailure)
+                releaseLocked()
+                val cpuBackend = initializeCpuOnlyLocked(modelPath)
+                val retryResult = runValidatedMultimodalPromptLocked(
+                    backend = cpuBackend,
+                    imageFilePath = imageFilePath,
+                    systemInstruction = systemInstruction,
+                    userPrompt = userPrompt,
+                    responseJsonSchema = responseJsonSchema,
+                    maxOutputTokens = maxOutputTokens,
+                    emptyOutputErrorMessage = emptyOutputErrorMessage,
+                    parseAndValidate = parseAndValidate
+                )
+                return retryResult to cpuBackend
+            }
+            throw gpuFailure
         }
     }
 
@@ -178,52 +314,44 @@ class GemmaLiteRtEngineManager(
     }
 
     private fun initializeWithGpuFallbackLocked(modelPath: String): GemmaActiveBackend {
-        val cacheDirPath = appContext.cacheDir.absolutePath
+        val cacheDirPath = cacheDirProvider()
 
-        // 1. Primary attempt: GPU Delegate for both text and vision encoders
+        // 1. Primary attempt: GPU Delegate for both text decoder and vision encoder.
         onStateChanged(GemmaModelLoadState.Loading(tryingGpu = true))
         try {
-            val gpuConfig = EngineConfig(
+            return initializeBackendLocked(
                 modelPath = modelPath,
-                backend = Backend.GPU(),
-                visionBackend = Backend.GPU(),
-                maxNumImages = 1,
-                cacheDir = cacheDirPath
+                cacheDirPath = cacheDirPath,
+                backend = GemmaActiveBackend.GPU
             )
-            val candidate = Engine(gpuConfig)
-            candidate.initialize()
-            // Store engine only after initialize() returns cleanly so close() is never called on a failed instance.
-            engine = candidate
-            loadedModelPath = modelPath
-            activeBackend = GemmaActiveBackend.GPU
-            onStateChanged(GemmaModelLoadState.Ready(GemmaActiveBackend.GPU, modelPath))
-            return GemmaActiveBackend.GPU
         } catch (gpuError: Throwable) {
-            Log.w(TAG, "LiteRT-LM GPU initialization failed; falling back to CPU backend", gpuError)
+            Log.w(TAG, "LiteRT-LM full GPU initialization failed; trying CPU text + GPU vision hybrid", gpuError)
         }
 
-        // 2. Fallback: CPU backend
+        // 2. Secondary attempt: CPU text decoder + GPU vision encoder (avoids 4B decoder GPU buffer limits).
+        try {
+            return initializeBackendLocked(
+                modelPath = modelPath,
+                cacheDirPath = cacheDirPath,
+                backend = GemmaActiveBackend.HYBRID_GPU_VISION
+            )
+        } catch (hybridError: Throwable) {
+            Log.w(TAG, "LiteRT-LM hybrid GPU vision initialization failed; falling back to CPU backend", hybridError)
+        }
+
+        // 3. Universal fallback: CPU backend for both text and vision.
         return initializeCpuOnlyLocked(modelPath)
     }
 
     private fun initializeCpuOnlyLocked(modelPath: String): GemmaActiveBackend {
-        val cacheDirPath = appContext.cacheDir.absolutePath
+        val cacheDirPath = cacheDirProvider()
         onStateChanged(GemmaModelLoadState.Loading(tryingGpu = false))
         try {
-            val cpuConfig = EngineConfig(
+            return initializeBackendLocked(
                 modelPath = modelPath,
-                backend = Backend.CPU(),
-                visionBackend = Backend.CPU(),
-                maxNumImages = 1,
-                cacheDir = cacheDirPath
+                cacheDirPath = cacheDirPath,
+                backend = GemmaActiveBackend.CPU_FALLBACK
             )
-            val candidate = Engine(cpuConfig)
-            candidate.initialize()
-            engine = candidate
-            loadedModelPath = modelPath
-            activeBackend = GemmaActiveBackend.CPU_FALLBACK
-            onStateChanged(GemmaModelLoadState.Ready(GemmaActiveBackend.CPU_FALLBACK, modelPath))
-            return GemmaActiveBackend.CPU_FALLBACK
         } catch (cpuError: Throwable) {
             val message = cpuError.message?.takeIf { it.isNotBlank() }
                 ?: "Gemma 4 E4B 모델 초기화에 실패했습니다. 기기 메모리 여유 공간과 모델 파일을 확인해 주세요."
@@ -232,60 +360,131 @@ class GemmaLiteRtEngineManager(
         }
     }
 
-    private suspend fun runMultimodalPromptLocked(
+    private fun initializeBackendLocked(
+        modelPath: String,
+        cacheDirPath: String,
+        backend: GemmaActiveBackend
+    ): GemmaActiveBackend {
+        val candidate = engineFactory.createAndInitialize(
+            LiteRtEngineSpec(
+                modelPath = modelPath,
+                backend = backend,
+                maxNumTokens = DEFAULT_MAX_CONTEXT_TOKENS,
+                maxNumImages = MAX_IMAGES_PER_CONVERSATION,
+                cacheDir = cacheDirPath
+            )
+        )
+        engine = candidate
+        loadedModelPath = modelPath
+        activeBackend = backend
+        onStateChanged(GemmaModelLoadState.Ready(backend, modelPath))
+        return backend
+    }
+
+    /**
+     * Runs a one-shot multimodal request:
+     * 1. First opens a fresh `Conversation(enableResponseFormat = true)` with `ResponseFormat.json(...)`.
+     * 2. If constrained decoding throws OR produces output that fails [parseAndValidate], closes that
+     *    conversation completely and opens a **new** `Conversation(enableResponseFormat = false)` so
+     *    the retry never exceeds `maxNumImages = 1` or reuses a polluted native conversation history.
+     */
+    private suspend fun <T : Any> runValidatedMultimodalPromptLocked(
         backend: GemmaActiveBackend,
         imageFilePath: String,
         systemInstruction: String,
         userPrompt: String,
         responseJsonSchema: String,
-        maxOutputTokens: Int
-    ): String {
+        maxOutputTokens: Int,
+        emptyOutputErrorMessage: String,
+        parseAndValidate: (String) -> T?
+    ): T {
         val liveEngine = checkNotNull(engine) { "Gemma 4 E4B 엔진이 아직 로드되지 않았습니다." }
         onStateChanged(GemmaModelLoadState.Inferring(backend))
 
-        val conversationConfig = ConversationConfig(
-            systemInstruction = Contents.of(systemInstruction),
-            samplerConfig = SamplerConfig(topK = 10, topP = 0.9, temperature = 0.2),
-            maxOutputToken = maxOutputTokens,
-            thinkingConfig = ThinkingConfig(enableThinking = false, thinkingTokenBudget = 0)
-        )
-
-        val conversation = liveEngine.createConversation(conversationConfig)
-        activeConversation = conversation
-
-        return try {
-            val contents = Contents.of(
-                Content.ImageFile(imageFilePath),
-                Content.Text(userPrompt)
-            )
-            val replyBuilder = StringBuilder()
-            try {
-                conversation.sendMessageAsync(
-                    contents = contents,
-                    responseFormat = ResponseFormat.json(responseJsonSchema)
-                ).collect { chunk ->
-                    replyBuilder.append(chunk.toString())
-                }
+        try {
+            var constrainedFailure: Throwable? = null
+            val constrainedParsed = try {
+                val constrainedRaw = executeSingleConversationAttemptLocked(
+                    liveEngine = liveEngine,
+                    imageFilePath = imageFilePath,
+                    systemInstruction = systemInstruction,
+                    userPrompt = userPrompt,
+                    maxOutputTokens = maxOutputTokens,
+                    responseJsonSchema = responseJsonSchema
+                )
+                parseAndValidate(constrainedRaw)
             } catch (e: CancellationException) {
-                runCatching { conversation.cancelProcess() }
                 throw e
             } catch (formatError: Throwable) {
-                // Retry unconstrained on the same fresh conversation if JSON grammar constraint fails on this build.
-                Log.w(TAG, "ResponseFormat.json failed; retrying unconstrained multimodal prompt", formatError)
-                replyBuilder.clear()
-                conversation.sendMessageAsync(contents = contents).collect { chunk ->
-                    replyBuilder.append(chunk.toString())
-                }
+                constrainedFailure = formatError
+                Log.w(TAG, "Constrained ResponseFormat.json attempt failed; retrying unconstrained on fresh Conversation", formatError)
+                null
             }
-            replyBuilder.toString()
+
+            if (constrainedParsed != null) {
+                return constrainedParsed
+            }
+
+            if (constrainedFailure == null) {
+                Log.w(TAG, "Constrained ResponseFormat.json returned empty/unparseable payload; retrying unconstrained on fresh Conversation")
+            }
+
+            val unconstrainedRaw = executeSingleConversationAttemptLocked(
+                liveEngine = liveEngine,
+                imageFilePath = imageFilePath,
+                systemInstruction = systemInstruction,
+                userPrompt = userPrompt,
+                maxOutputTokens = maxOutputTokens,
+                responseJsonSchema = null
+            )
+            return parseAndValidate(unconstrainedRaw)
+                ?: throw IllegalStateException(emptyOutputErrorMessage, constrainedFailure)
         } finally {
-            runCatching { conversation.close() }
-            activeConversation = null
             val path = loadedModelPath
             val currentBackend = activeBackend
             if (path != null && currentBackend != null) {
                 onStateChanged(GemmaModelLoadState.Ready(currentBackend, path))
             }
+        }
+    }
+
+    private suspend fun executeSingleConversationAttemptLocked(
+        liveEngine: LiteRtEngineHandle,
+        imageFilePath: String,
+        systemInstruction: String,
+        userPrompt: String,
+        maxOutputTokens: Int,
+        responseJsonSchema: String?
+    ): String {
+        val conversation = liveEngine.createConversation(
+            LiteRtConversationSpec(
+                systemInstruction = systemInstruction,
+                maxOutputTokens = maxOutputTokens,
+                enableResponseFormat = responseJsonSchema != null
+            )
+        )
+        activeConversation = conversation
+        return try {
+            conversation.streamMultimodalReply(
+                imageFilePath = imageFilePath,
+                userPrompt = userPrompt,
+                responseJsonSchema = responseJsonSchema
+            )
+        } catch (t: Throwable) {
+            runCatching { conversation.cancelProcess() }
+            throw t
+        } finally {
+            runCatching { conversation.close() }
+            if (activeConversation === conversation) {
+                activeConversation = null
+            }
+        }
+    }
+
+    private fun validateInputImageFile(imageFilePath: String) {
+        val file = File(imageFilePath)
+        require(file.exists() && file.isFile && file.length() > 0L) {
+            "분석할 크롭 이미지 파일을 찾을 수 없습니다. 영역을 다시 선택해 주세요."
         }
     }
 
@@ -305,8 +504,27 @@ class GemmaLiteRtEngineManager(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "GemmaLiteRtEngine"
+
+        // Cap context window to 4096 tokens (1 image <= 1120 tokens + prompt + <= 1024 output tokens)
+        // so CPU and Artisan GPU backends never allocate Gemma 4's default 32,768-token KV cache on mobile RAM.
+        const val DEFAULT_MAX_CONTEXT_TOKENS = 4096
+        const val MAX_IMAGES_PER_CONVERSATION = 1
+        const val PRODUCT_MAX_OUTPUT_TOKENS = 640
+        const val MENU_MAX_OUTPUT_TOKENS = 1024
+
+        internal fun extractTextFromMessage(message: Message): String {
+            val items = message.contents.contents
+            if (items.isEmpty()) return ""
+            return buildString {
+                for (item in items) {
+                    if (item is Content.Text) {
+                        append(item.text)
+                    }
+                }
+            }
+        }
 
         val PRODUCT_SYSTEM_INSTRUCTION = """
             당신은 베트남 여행자를 돕는 온디바이스 상품 라벨 번역기입니다.

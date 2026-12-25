@@ -27,12 +27,27 @@ object VisionOutputParsers {
         isLenient = true
     }
 
+    private val thoughtChannelRegex = Regex("<\\|channel>thought[\\s\\S]*?(?:<channel\\|>|$)")
+    private val controlTokenRegex = Regex("<\\|turn>(?:model|user|system)\\s*|<turn\\|>|<channel\\|>|<\\|eos\\|>|<\\|think\\|>")
+
+    /**
+     * Removes any Gemma 4 control tokens or leaked `<|channel>thought...<channel|>` blocks
+     * before JSON extraction or labeled-line fallback parsing.
+     */
+    fun sanitizeModelOutput(raw: String): String {
+        if (raw.isBlank()) return ""
+        return raw
+            .replace(thoughtChannelRegex, "")
+            .replace(controlTokenRegex, "")
+            .trim()
+    }
+
     /**
      * Strips markdown code fences and extracts the outermost JSON object block (`{ ... }`),
      * tolerating brief leading/trailing prose sometimes emitted by on-device VLMs.
      */
     fun extractJsonObject(raw: String): String {
-        val trimmed = raw.trim()
+        val trimmed = sanitizeModelOutput(raw)
         val unfenced = if (trimmed.contains("```")) {
             val fenceRegex = Regex("```(?:json|JSON)?\\s*([\\s\\S]*?)\\s*```")
             fenceRegex.find(trimmed)?.groupValues?.getOrNull(1)?.trim() ?: trimmed
@@ -49,17 +64,13 @@ object VisionOutputParsers {
     }
 
     /**
-     * Parses a product translation summary JSON response, with a labeled-line fallback
-     * if an on-device VLM responds with structured text instead of strict JSON.
+     * Returns a parsed [ProductTranslationSummary] only when the VLM output contains meaningful
+     * product content, or `null` if the response is empty, truncated control tokens, or an empty JSON shell.
      */
-    fun parseProductSummary(rawOutput: String): ProductTranslationSummary {
-        val trimmed = rawOutput.trim()
+    fun parseProductSummaryOrNull(rawOutput: String): ProductTranslationSummary? {
+        val trimmed = sanitizeModelOutput(rawOutput)
         if (trimmed.isBlank()) {
-            return ProductTranslationSummary(
-                productNameAndType = UNKNOWN_TEXT,
-                keyFeatures = UNKNOWN_TEXT,
-                precautions = DEFAULT_PRECAUTION
-            )
+            return null
         }
 
         val candidateJson = extractJsonObject(trimmed)
@@ -96,7 +107,7 @@ object VisionOutputParsers {
                     "원문"
                 )
 
-                if (productName.isNotBlank() || keyFeatures.isNotBlank() || precautions.isNotBlank()) {
+                if (productName.isNotBlank() || keyFeatures.isNotBlank() || precautions.isNotBlank() || originalText.isNotBlank()) {
                     return ProductTranslationSummary(
                         productNameAndType = productName.ifBlank { UNKNOWN_TEXT },
                         keyFeatures = keyFeatures.ifBlank { UNKNOWN_TEXT },
@@ -104,10 +115,48 @@ object VisionOutputParsers {
                         originalText = originalText
                     )
                 }
+                return null
+            }
+            // Malformed/truncated JSON fragment with no fallback prose lines
+            if (!trimmed.contains(':')) {
+                return null
             }
         }
 
-        return parseLabeledProductFallback(trimmed)
+        val fallback = parseLabeledProductFallback(trimmed)
+        if (fallback.productNameAndType == UNKNOWN_TEXT &&
+            fallback.keyFeatures == UNKNOWN_TEXT &&
+            fallback.originalText.isBlank()
+        ) {
+            return null
+        }
+        return fallback
+    }
+
+    /**
+     * Parses a product translation summary JSON response, with a labeled-line fallback
+     * if an on-device VLM responds with structured text instead of strict JSON.
+     */
+    fun parseProductSummary(rawOutput: String): ProductTranslationSummary {
+        return parseProductSummaryOrNull(rawOutput) ?: ProductTranslationSummary(
+            productNameAndType = UNKNOWN_TEXT,
+            keyFeatures = UNKNOWN_TEXT,
+            precautions = DEFAULT_PRECAUTION
+        )
+    }
+
+    /**
+     * Returns `true` when [rawOutput] contains a parseable JSON object with an `"items"` array,
+     * allowing callers to distinguish valid empty-menu JSON (`{"currency":"VND","items":[]}`)
+     * from broken/empty VLM decoding output.
+     */
+    fun isValidMenuJsonPayload(rawOutput: String): Boolean {
+        val candidateJson = extractJsonObject(rawOutput)
+        if (!candidateJson.startsWith("{")) return false
+        val rootObj = runCatching {
+            lenientJson.parseToJsonElement(candidateJson).jsonObject
+        }.getOrNull() ?: return false
+        return rootObj["items"] is JsonArray
     }
 
     private fun parseLabeledProductFallback(text: String): ProductTranslationSummary {

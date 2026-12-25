@@ -29,6 +29,7 @@ enum class MainHomeTab(
  */
 enum class GemmaActiveBackend(val badgeLabel: String) {
     GPU("GPU"),
+    HYBRID_GPU_VISION("CPU+GPU 비전"),
     CPU_FALLBACK("CPU 폴백")
 }
 
