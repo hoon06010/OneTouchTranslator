@@ -1,6 +1,9 @@
 package com.onetouch.translator
 
 import com.onetouch.translator.data.InMemoryKeyValueStorage
+import com.onetouch.translator.data.SettingsRepository
+import com.onetouch.translator.model.OcrPostProcessor
+import com.onetouch.translator.network.GeminiVisionClient
 import com.onetouch.translator.data.TranslationCache
 import com.onetouch.translator.model.SolarModel
 import com.onetouch.translator.model.TranslationDirection
@@ -112,5 +115,25 @@ class FastPipelineTest {
         val result = client.parseFastTranslationResponse(body, "안녕하세요", TranslationDirection.KO_TO_VI)
         assertEquals("안녕하세요", result.ko)
         assertEquals("Xin chào", result.vi)
+    }
+
+    @Test
+    fun ocrPostProcessor_defaultsToAutoAndPersistsSelection() {
+        val storage = InMemoryKeyValueStorage()
+        val repo = SettingsRepository(storage)
+        assertEquals(OcrPostProcessor.AUTO, repo.settings.value.ocrPostProcessor)
+        repo.setOcrPostProcessor(OcrPostProcessor.GEMMA)
+        assertEquals(OcrPostProcessor.GEMMA, SettingsRepository(storage).settings.value.ocrPostProcessor)
+        assertEquals(OcrPostProcessor.AUTO, OcrPostProcessor.fromNameOrDefault("unknown"))
+    }
+
+    @Test
+    fun geminiPlainText_sendsTextOnlyWithoutImagesOrThinking() {
+        val payload = GeminiVisionClient(apiKeyProvider = { "k" })
+            .buildPlainTextRequestPayload("sys", "1. Phở bò", 128)
+        assertFalse(payload.contains("inlineData"))
+        assertFalse(payload.contains("responseSchema"))
+        assertTrue(payload.contains("\"thinkingBudget\":0"))
+        assertTrue(payload.contains("\"maxOutputTokens\":128"))
     }
 }

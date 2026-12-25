@@ -456,6 +456,10 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         settingsRepository.setVisionPipeline(pipeline)
     }
 
+    fun setOcrPostProcessor(processor: com.onetouch.translator.model.OcrPostProcessor) {
+        settingsRepository.setOcrPostProcessor(processor)
+    }
+
     fun setPreloadGemmaOnLaunch(enabled: Boolean) {
         settingsRepository.setPreloadGemmaOnLaunch(enabled)
         if (enabled) gemmaRuntime.preloadModelSilently()

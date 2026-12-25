@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.onetouch.translator.model.GeminiModel
+import com.onetouch.translator.model.OcrPostProcessor
 import com.onetouch.translator.model.SolarModel
 import com.onetouch.translator.model.VisionPipeline
 import com.onetouch.translator.network.GeminiVisionClient
@@ -134,6 +135,7 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
     private var cachedSolarModel: SolarModel = SolarModel.SOLAR_MINI_4_5
     private var cachedGeminiModel: GeminiModel = GeminiModel.FLASH_2_5
     private var cachedPipeline: VisionPipeline = VisionPipeline.FAST_OCR
+    private var cachedOcrPostProcessor: OcrPostProcessor = OcrPostProcessor.AUTO
     private var cachedIsOnline: Boolean = true
 
     private val geminiClient = GeminiVisionClient(
@@ -189,6 +191,7 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
         solarModel: SolarModel = cachedSolarModel,
         geminiModel: GeminiModel = cachedGeminiModel,
         visionPipeline: VisionPipeline = cachedPipeline,
+        ocrPostProcessor: OcrPostProcessor = cachedOcrPostProcessor,
         isOnline: Boolean = cachedIsOnline
     ) {
         val becameOnline = isOnline && !cachedIsOnline
@@ -197,10 +200,13 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
         cachedSolarModel = solarModel
         cachedGeminiModel = geminiModel
         cachedPipeline = visionPipeline
+        cachedOcrPostProcessor = ocrPostProcessor
         cachedIsOnline = isOnline
         _menuState.update { it.copy(krwPer1000Vnd = krwPer1000Vnd) }
         if (isOnline && (becameOnline || effectiveGeminiApiKey.isNotBlank())) {
-            if (effectiveGeminiApiKey.isNotBlank() && visionPipeline == VisionPipeline.VLM_PRECISE) {
+            if (effectiveGeminiApiKey.isNotBlank() &&
+                (visionPipeline == VisionPipeline.VLM_PRECISE || ocrPostProcessor == OcrPostProcessor.GEMINI)
+            ) {
                 GeminiVisionClient.warmUpConnection()
             }
             solarClient.warmUpConnection()
@@ -214,18 +220,33 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
     private data class LlmReply(val text: String, val engineLabel: String)
 
     /**
-     * Text-only completion: Upstage Solar when online with a key, otherwise on-device Gemma in
-     * text mode (no vision encoder, no image prefill). Returns `null` when no engine is available.
+     * Text-only completion routed by the user's "OCR 후 번역·정리 모델" choice:
+     * - AUTO: Upstage Solar when online with a key, otherwise on-device Gemma.
+     * - SOLAR / GEMINI: that cloud model (text only, no image tokens), falling back to Gemma.
+     * - GEMMA: on-device Gemma only (no network, no API cost).
+     * Gemma runs in text mode (no vision encoder, no image prefill). Returns `null` when no
+     * engine is available.
      */
     private suspend fun completeWithTextLlm(
         systemPrompt: String,
         userPrompt: String,
         maxTokens: Int
     ): LlmReply? {
-        if (cachedIsOnline && cachedUpstageKey.isNotBlank()) {
+        val useSolar = cachedOcrPostProcessor == OcrPostProcessor.AUTO || cachedOcrPostProcessor == OcrPostProcessor.SOLAR
+        if (cachedIsOnline && useSolar && cachedUpstageKey.isNotBlank()) {
             try {
                 val text = solarClient.completePlainText(systemPrompt, userPrompt, maxTokens)
                 return LlmReply(text, cachedSolarModel.shortBadge)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Fall through to on-device Gemma.
+            }
+        }
+        if (cachedIsOnline && cachedOcrPostProcessor == OcrPostProcessor.GEMINI && cachedGeminiKey.isNotBlank()) {
+            try {
+                val text = geminiClient.completePlainText(systemPrompt, userPrompt, maxTokens)
+                return LlmReply(text, cachedGeminiModel.shortBadge)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -665,8 +686,11 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
 
                 if (rows.isEmpty()) {
                     _menuState.update { it.copy(isParsing = false, parsingStatusText = "") }
+                    // Only spend Gemini image credits when the user explicitly chose Gemini;
+                    // otherwise fall back to crop + on-device Gemma.
+                    val allowGeminiImage = cachedOcrPostProcessor == OcrPostProcessor.GEMINI
                     _toastEvents.tryEmit("OCR로 메뉴·가격을 찾지 못해 정밀 분석으로 전환합니다.")
-                    runLegacyMenuFlow(uris, isOnline, effectiveGeminiApiKey, forceOfflineCrop = false)
+                    runLegacyMenuFlow(uris, isOnline, effectiveGeminiApiKey, forceOfflineCrop = !allowGeminiImage)
                     return@launch
                 }
 

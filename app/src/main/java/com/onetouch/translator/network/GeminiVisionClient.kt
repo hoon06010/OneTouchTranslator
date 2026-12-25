@@ -77,6 +77,38 @@ class GeminiVisionClient(
             parseProductGenerateResponse(responseBody)
         }
 
+    /**
+     * Text-only completion used to post-process OCR output. No image tokens are sent, so a
+     * request costs a small fraction of an image-based `parseMenuImages` call.
+     */
+    suspend fun completePlainText(systemInstruction: String, userPrompt: String, maxOutputTokens: Int): String =
+        withContext(Dispatchers.IO) {
+            val apiKey = requireApiKey()
+            val payload = buildPlainTextRequestPayload(systemInstruction, userPrompt, maxOutputTokens)
+            extractCandidateText(executePost(payload, apiKey))
+        }
+
+    internal fun buildPlainTextRequestPayload(
+        systemInstruction: String,
+        userPrompt: String,
+        maxOutputTokens: Int
+    ): String = buildJsonObject {
+        put("systemInstruction", buildJsonObject {
+            put("parts", buildJsonArray { add(buildJsonObject { put("text", systemInstruction) }) })
+        })
+        put("contents", buildJsonArray {
+            add(buildJsonObject {
+                put("role", "user")
+                put("parts", buildJsonArray { add(buildJsonObject { put("text", userPrompt) }) })
+            })
+        })
+        put("generationConfig", buildJsonObject {
+            put("temperature", 0.1)
+            put("maxOutputTokens", maxOutputTokens)
+            put("thinkingConfig", buildJsonObject { put("thinkingBudget", 0) })
+        })
+    }.toString()
+
     internal fun buildMenuRequestPayload(base64JpegImages: List<String>): String {
         val root = buildJsonObject {
             put("systemInstruction", buildJsonObject {

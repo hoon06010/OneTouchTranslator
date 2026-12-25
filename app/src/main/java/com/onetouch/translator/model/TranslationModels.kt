@@ -88,6 +88,37 @@ enum class VisionPipeline(
 }
 
 /**
+ * Language model that post-processes OCR text (menu name translation, product summary).
+ * If the chosen cloud engine is unavailable (offline / no key / error), on-device Gemma is used.
+ */
+enum class OcrPostProcessor(
+    val label: String,
+    val description: String
+) {
+    AUTO(
+        label = "자동 (Solar → Gemma)",
+        description = "온라인이고 Upstage 키가 있으면 Solar, 아니면 Gemma 4 온디바이스. Gemini 크레딧은 쓰지 않아요."
+    ),
+    SOLAR(
+        label = "Upstage Solar",
+        description = "번역 탭에서 고른 Solar 모델을 사용해요. 실패/오프라인 시 Gemma로 대체해요."
+    ),
+    GEMMA(
+        label = "Gemma 4 온디바이스",
+        description = "인터넷·API 비용 없이 기기에서 처리해요. 기기 성능에 따라 느릴 수 있어요."
+    ),
+    GEMINI(
+        label = "Gemini (텍스트 전용)",
+        description = "이미지 대신 OCR 텍스트만 보내 크레딧 소모가 적어요. 실패/오프라인 시 Gemma로 대체해요."
+    );
+
+    companion object {
+        fun fromNameOrDefault(name: String?): OcrPostProcessor =
+            entries.firstOrNull { it.name == name } ?: AUTO
+    }
+}
+
+/**
  * User-selectable translation engine mode.
  */
 @Serializable

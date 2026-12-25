@@ -542,6 +542,7 @@ internal fun SettingsBottomSheet(
     onSelectSolarModel: (SolarModel) -> Unit,
     onSelectGeminiModel: (GeminiModel) -> Unit = {},
     onSelectVisionPipeline: (VisionPipeline) -> Unit = {},
+    onSelectOcrPostProcessor: (com.onetouch.translator.model.OcrPostProcessor) -> Unit = {},
     onTogglePreloadGemma: (Boolean) -> Unit = {},
     onClearTranslationCache: () -> Unit = {},
     onSelectMode: (TranslationMode) -> Unit,
@@ -647,7 +648,20 @@ internal fun SettingsBottomSheet(
                 )
             }
             TdsListHeader(
-                title = "Gemini Vision 모델 (정밀 모드 · 온라인)",
+                title = "OCR 후 번역·정리 모델 (고속 모드)",
+                titleTypography = TdsTypographyToken.T6
+            )
+            com.onetouch.translator.model.OcrPostProcessor.entries.forEachIndexed { index, processor ->
+                SelectableOptionListRow(
+                    title = processor.label,
+                    description = processor.description,
+                    selected = settings.ocrPostProcessor == processor,
+                    border = if (index > 0) TdsListRowBorder.INDENTED else TdsListRowBorder.NONE,
+                    onClick = { onSelectOcrPostProcessor(processor) }
+                )
+            }
+            TdsListHeader(
+                title = "Gemini 모델 (정밀 모드 · OCR 후처리 공용)",
                 titleTypography = TdsTypographyToken.T6
             )
             GeminiModel.entries.forEachIndexed { index, model ->

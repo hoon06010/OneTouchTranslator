@@ -200,6 +200,7 @@ fun OneTouchTranslatorScreen(
         settings.solarModel,
         settings.geminiModel,
         settings.visionPipeline,
+        settings.ocrPostProcessor,
         isOnline
     ) {
         visionViewModel.syncSettings(
@@ -209,6 +210,7 @@ fun OneTouchTranslatorScreen(
             solarModel = settings.solarModel,
             geminiModel = settings.geminiModel,
             visionPipeline = settings.visionPipeline,
+            ocrPostProcessor = settings.ocrPostProcessor,
             isOnline = isOnline
         )
     }
@@ -570,6 +572,7 @@ fun OneTouchTranslatorScreen(
                 onSelectSolarModel = viewModel::setSolarModel,
                 onSelectGeminiModel = viewModel::setGeminiModel,
                 onSelectVisionPipeline = viewModel::setVisionPipeline,
+                onSelectOcrPostProcessor = viewModel::setOcrPostProcessor,
                 onTogglePreloadGemma = viewModel::setPreloadGemmaOnLaunch,
                 onClearTranslationCache = viewModel::clearTranslationCache,
                 onSelectMode = viewModel::setTranslationMode,
