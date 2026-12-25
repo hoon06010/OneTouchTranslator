@@ -54,7 +54,21 @@ sealed interface GemmaModelLoadState {
             get() = (progressFraction * 100f).toInt()
     }
 
-    data object Importing : GemmaModelLoadState
+    data class Importing(
+        val copiedBytes: Long = 0L,
+        val totalBytes: Long = 0L,
+        val isBackupExport: Boolean = false
+    ) : GemmaModelLoadState {
+        val progressFraction: Float
+            get() = if (totalBytes > 0L) {
+                (copiedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+
+        val progressPercent: Int
+            get() = (progressFraction * 100f).toInt()
+    }
 
     data class InstalledIdle(
         val filePath: String,

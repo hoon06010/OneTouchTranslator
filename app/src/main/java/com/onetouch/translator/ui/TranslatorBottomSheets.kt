@@ -79,7 +79,9 @@ import com.onetouch.translator.ui.theme.TdsColors
 import com.onetouch.translator.ui.theme.TdsFilterChip
 import com.onetouch.translator.ui.theme.TdsRadius
 import com.onetouch.translator.ui.theme.tdsTextFieldColors
+import com.onetouch.translator.vision.GemmaModelFileManager
 import com.onetouch.translator.vision.GemmaModelLoadState
+import com.onetouch.translator.vision.RecoverableDownloadModel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -537,6 +539,8 @@ internal fun SettingsBottomSheet(
     isWifi: Boolean,
     modelState: MlKitModelState,
     gemmaState: GemmaModelLoadState,
+    partialGemmaBytes: Long = 0L,
+    recoverableGemmaModel: RecoverableDownloadModel? = null,
     ttsReadiness: TtsReadiness,
     onSaveApiKey: (String) -> Unit,
     onClearApiKey: () -> Unit,
@@ -546,6 +550,8 @@ internal fun SettingsBottomSheet(
     onDownloadGemmaModel: () -> Unit,
     onCancelGemmaDownload: () -> Unit,
     onImportGemmaModel: () -> Unit,
+    onRestoreRecoverableGemmaModel: () -> Unit = {},
+    onBackupGemmaModel: () -> Unit = {},
     onPreloadGemmaModel: () -> Unit,
     onUnloadGemmaModel: () -> Unit,
     onDeleteGemmaModel: () -> Unit,
@@ -605,13 +611,13 @@ internal fun SettingsBottomSheet(
                 EngineRoleRow(
                     badge = "Gemma 4 (온디바이스 VLM)",
                     tone = TdsBadgeTone.SUCCESS,
-                    description = "인터넷 없이 동작 · 상품 번역 기본 엔진 및 메뉴판 오프라인 크롭 추출"
+                    description = "API 키·인터넷 없이 단독 동작 · 상품 사진 번역 기본 엔진 및 메뉴판 크롭 분석"
                 )
                 HorizontalDivider(color = TdsColors.grey200)
                 EngineRoleRow(
-                    badge = "Gemini Vision (온라인 메뉴 이미지 파싱)",
+                    badge = "Gemini Vision (온라인 메뉴 이미지 파싱 · 선택)",
                     tone = TdsBadgeTone.WARNING,
-                    description = "GEMINI_API_KEY 사용 · 메뉴판 전체 이미지 파싱 및 상품 이미지 임시 폴백 전용 (텍스트/음성 번역에는 미사용)"
+                    description = "선택 사항(GEMINI_API_KEY) · 메뉴판 전체 한 번에 파싱 시 사용 (없어도 Gemma 4 온디바이스만으로 사진 분석 가능)"
                 )
             }
 
@@ -713,18 +719,32 @@ internal fun SettingsBottomSheet(
 
             // 4. On-device VLM (Gemma 4 E4B · LiteRT-LM)
             SettingsSectionCard(title = "Gemma 4 (온디바이스 VLM · LiteRT-LM)") {
+                val partialMb = partialGemmaBytes / (1024L * 1024L)
                 val (gemmaStatusText, gemmaStatusColor) = when (gemmaState) {
-                    GemmaModelLoadState.NotInstalled ->
-                        "미설치 (오프라인 상품 번역 · 메뉴 크롭용, 약 3.7GB)" to TdsColors.orange600
+                    GemmaModelLoadState.NotInstalled -> {
+                        if (partialMb > 0L) {
+                            "미설치 · 이어받기 가능 (${partialMb} MB 보관 중 / 전체 약 3,325 MB)" to TdsColors.blue600
+                        } else {
+                            "미설치 (API 키·인터넷 없이 상품·메뉴 사진 분석 가능, 약 3.5GB)" to TdsColors.orange600
+                        }
+                    }
                     is GemmaModelLoadState.Downloading -> {
                         val dlMb = gemmaState.downloadedBytes / (1024 * 1024)
                         val totalMb = (gemmaState.totalBytes / (1024 * 1024)).coerceAtLeast(1L)
                         "다운로드 중 ${gemmaState.progressPercent}% ($dlMb / $totalMb MB)" to TdsColors.blue600
                     }
-                    GemmaModelLoadState.Importing ->
-                        "기기 모델 파일을 복사하고 있어요..." to TdsColors.blue600
+                    is GemmaModelLoadState.Importing -> {
+                        val copiedMb = gemmaState.copiedBytes / (1024 * 1024)
+                        val totalMb = (gemmaState.totalBytes / (1024 * 1024)).coerceAtLeast(1L)
+                        val prefix = if (gemmaState.isBackupExport) "Download 폴더 백업 중" else "모델 파일 복사 중"
+                        if (gemmaState.totalBytes > 0L) {
+                            "$prefix ${gemmaState.progressPercent}% ($copiedMb / $totalMb MB)" to TdsColors.blue600
+                        } else {
+                            "$prefix..." to TdsColors.blue600
+                        }
+                    }
                     is GemmaModelLoadState.InstalledIdle ->
-                        "설치됨 (${gemmaState.sizeBytes / (1024 * 1024)} MB · 대기 중)" to TdsColors.green600
+                        "설치 완료 (${gemmaState.sizeBytes / (1024 * 1024)} MB · 온디바이스 사진 분석 준비됨)" to TdsColors.green600
                     is GemmaModelLoadState.Loading ->
                         (if (gemmaState.tryingGpu) "GPU 백엔드 로드 중..." else "CPU 폴백 로드 중...") to TdsColors.blue600
                     is GemmaModelLoadState.Ready ->
@@ -754,7 +774,7 @@ internal fun SettingsBottomSheet(
                                 .clip(RoundedCornerShape(TdsRadius.pill))
                         )
                         TdsButton(
-                            text = "다운로드 취소",
+                            text = "다운로드 일시정지 (이어받기 보존)",
                             onClick = onCancelGemmaDownload,
                             size = TdsButtonSize.MEDIUM,
                             variant = TdsButtonVariant.WEAK_WARNING,
@@ -762,7 +782,43 @@ internal fun SettingsBottomSheet(
                         )
                     }
 
-                    GemmaModelLoadState.Importing,
+                    is GemmaModelLoadState.Importing -> {
+                        if (gemmaState.totalBytes > 0L) {
+                            LinearProgressIndicator(
+                                progress = { gemmaState.progressFraction },
+                                color = TdsColors.blue500,
+                                trackColor = TdsColors.grey200,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(TdsRadius.pill))
+                            )
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = TdsColors.blue500
+                                )
+                                Text(
+                                    text = "대용량 모델 파일을 처리하고 있어요. 잠시만 기다려 주세요.",
+                                    color = TdsColors.grey600,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                        TdsButton(
+                            text = "작업 취소",
+                            onClick = onCancelGemmaDownload,
+                            size = TdsButtonSize.MEDIUM,
+                            variant = TdsButtonVariant.WEAK_WARNING,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
                     is GemmaModelLoadState.Loading,
                     is GemmaModelLoadState.Inferring -> {
                         Row(
@@ -802,6 +858,13 @@ internal fun SettingsBottomSheet(
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                        TdsButton(
+                            text = "Download 폴더에 영구 백업 (앱 삭제 대비)",
+                            onClick = onBackupGemmaModel,
+                            size = TdsButtonSize.MEDIUM,
+                            variant = TdsButtonVariant.WEAK_PRIMARY,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
                     is GemmaModelLoadState.InstalledIdle -> {
@@ -824,11 +887,35 @@ internal fun SettingsBottomSheet(
                                 modifier = Modifier.weight(0.75f)
                             )
                         }
+                        TdsButton(
+                            text = "Download 폴더에 영구 백업 (앱 삭제 대비)",
+                            onClick = onBackupGemmaModel,
+                            size = TdsButtonSize.MEDIUM,
+                            variant = TdsButtonVariant.WEAK_PRIMARY,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
                     else -> {
+                        if (recoverableGemmaModel != null) {
+                            val recMb = recoverableGemmaModel.sizeBytes / (1024L * 1024L)
+                            TdsButton(
+                                text = "다운로드 폴더의 기존 모델 바로 연결 (${recMb}MB)",
+                                onClick = onRestoreRecoverableGemmaModel,
+                                size = TdsButtonSize.MEDIUM,
+                                variant = TdsButtonVariant.FILL_PRIMARY,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        val downloadBtnLabel = when {
+                            partialMb > 0L -> "Gemma 4 E4B 이어받기 (${partialMb}MB부터)"
+                            isWifi -> "Wi-Fi에서 Gemma 4 E4B 다운로드"
+                            else -> "Gemma 4 E4B 다운로드 (Wi-Fi 권장)"
+                        }
+
                         TdsButton(
-                            text = if (isWifi) "Wi-Fi에서 Gemma 4 E4B 다운로드" else "Gemma 4 E4B 다운로드 (Wi-Fi 권장)",
+                            text = downloadBtnLabel,
                             onClick = onDownloadGemmaModel,
                             size = TdsButtonSize.MEDIUM,
                             variant = TdsButtonVariant.FILL_SUCCESS,
@@ -842,9 +929,21 @@ internal fun SettingsBottomSheet(
                             variant = TdsButtonVariant.WEAK_PRIMARY,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        if (gemmaState is GemmaModelLoadState.Error && gemmaState.hasModelFile) {
+                        TdsButton(
+                            text = "브라우저로 다운로드 (Download 폴더 저장)",
+                            onClick = {
+                                SystemSettingsNavigator.openBrowserUrl(
+                                    context,
+                                    GemmaModelFileManager.GEMMA_4_E4B_DOWNLOAD_URL
+                                )
+                            },
+                            size = TdsButtonSize.MEDIUM,
+                            variant = TdsButtonVariant.OUTLINE_NEUTRAL,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (gemmaState is GemmaModelLoadState.Error && (gemmaState.hasModelFile || partialMb > 0L)) {
                             TdsButton(
-                                text = "손상된 모델 파일 삭제",
+                                text = "임시/손상된 모델 파일 초기화",
                                 onClick = onDeleteGemmaModel,
                                 size = TdsButtonSize.MEDIUM,
                                 variant = TdsButtonVariant.WEAK_DANGER,
@@ -854,20 +953,21 @@ internal fun SettingsBottomSheet(
                     }
                 }
                 Text(
-                    text = "GPU(OpenCL) 우선 실행 후 실패 시 CPU로 자동 폴백해요.",
+                    text = "• 브라우저나 이전 파일로 받은 모델은 '기기 파일에서 불러오기 → 다운로드(Download)'에서 선택하면 인터넷 없이 바로 등록돼요.\n• 설치 후 'Download 폴더에 영구 백업'을 해두면 앱을 삭제 후 재설치해도 다시 내려받을 필요가 없어요.",
                     color = TdsColors.grey500,
-                    fontSize = 11.sp
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp
                 )
             }
 
             // 5. Gemini Vision API Key (Online Menu Image Parsing & Product Cloud Fallback only)
-            SettingsSectionCard(title = "Gemini Vision (온라인 메뉴 이미지 파싱 · GEMINI_API_KEY)") {
+            SettingsSectionCard(title = "Gemini Vision (온라인 전체 메뉴 파싱 · 선택)") {
                 val geminiSourceNote = when {
                     settings.geminiApiKey.isNotBlank() ->
                         "현재 적용됨 (앱 저장): ${HybridModeRouter.maskApiKey(effectiveGeminiKey)}"
                     hasBuildConfigGeminiKey ->
                         "현재 적용됨 (빌드 기본값): ${HybridModeRouter.maskApiKey(effectiveGeminiKey)}"
-                    else -> "미설정 (오프라인에서는 Gemma 4 크롭 모드로 사용할 수 있어요)"
+                    else -> "미설정 (필수 아님 · API 키 없이 Gemma 4 온디바이스만으로 상품·메뉴 사진 분석 가능)"
                 }
                 Text(
                     text = geminiSourceNote,

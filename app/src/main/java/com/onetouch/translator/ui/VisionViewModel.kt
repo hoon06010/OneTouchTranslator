@@ -16,6 +16,7 @@ import com.onetouch.translator.vision.MenuBillItem
 import com.onetouch.translator.vision.MenuBillSummary
 import com.onetouch.translator.vision.NormalizedRect
 import com.onetouch.translator.vision.ProductTranslationSummary
+import com.onetouch.translator.vision.RecoverableDownloadModel
 import com.onetouch.translator.vision.VisionImageProcessor
 import com.onetouch.translator.vision.VisionOutputParsers
 import kotlinx.coroutines.CancellationException
@@ -124,6 +125,12 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
     private val _gemmaState = MutableStateFlow<GemmaModelLoadState>(GemmaModelLoadState.NotInstalled)
     val gemmaState: StateFlow<GemmaModelLoadState> = _gemmaState.asStateFlow()
 
+    private val _partialDownloadBytes = MutableStateFlow(0L)
+    val partialDownloadBytes: StateFlow<Long> = _partialDownloadBytes.asStateFlow()
+
+    private val _recoverableDownloadModel = MutableStateFlow<RecoverableDownloadModel?>(null)
+    val recoverableDownloadModel: StateFlow<RecoverableDownloadModel?> = _recoverableDownloadModel.asStateFlow()
+
     private val _productState = MutableStateFlow<ProductUiState>(ProductUiState.Idle)
     val productState: StateFlow<ProductUiState> = _productState.asStateFlow()
 
@@ -154,6 +161,7 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun refreshGemmaModelStatus() {
+        _partialDownloadBytes.value = modelFileManager.getPartialDownloadBytes()
         val current = _gemmaState.value
         if (current is GemmaModelLoadState.Downloading ||
             current is GemmaModelLoadState.Importing ||
@@ -164,10 +172,14 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val installed = modelFileManager.findInstalledModel()
-        _gemmaState.value = if (installed != null) {
-            GemmaModelLoadState.InstalledIdle(installed.absolutePath, installed.sizeBytes)
+        if (installed != null) {
+            _recoverableDownloadModel.value = null
+            _gemmaState.value = GemmaModelLoadState.InstalledIdle(installed.absolutePath, installed.sizeBytes)
         } else {
-            GemmaModelLoadState.NotInstalled
+            _recoverableDownloadModel.value = modelFileManager.findRecoverableDownloadModel()
+            if (current !is GemmaModelLoadState.Error) {
+                _gemmaState.value = GemmaModelLoadState.NotInstalled
+            }
         }
     }
 
@@ -175,16 +187,27 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
         if (modelDownloadJob?.isActive == true) return
         modelDownloadJob = viewModelScope.launch {
             try {
-                _gemmaState.value = GemmaModelLoadState.Downloading(0L, 0L)
+                val existingPart = modelFileManager.getPartialDownloadBytes()
+                _gemmaState.value = GemmaModelLoadState.Downloading(existingPart, 0L)
                 val info = modelFileManager.downloadModel { downloaded, total ->
+                    _partialDownloadBytes.value = downloaded
                     _gemmaState.value = GemmaModelLoadState.Downloading(downloaded, total)
                 }
+                _partialDownloadBytes.value = 0L
+                _recoverableDownloadModel.value = null
                 _gemmaState.value = GemmaModelLoadState.InstalledIdle(info.absolutePath, info.sizeBytes)
                 _toastEvents.tryEmit("Gemma 4 E4B 모델 다운로드가 완료되었습니다.")
             } catch (e: CancellationException) {
-                refreshGemmaModelStatus()
+                _partialDownloadBytes.value = modelFileManager.getPartialDownloadBytes()
+                val installed = modelFileManager.findInstalledModel()
+                _gemmaState.value = if (installed != null) {
+                    GemmaModelLoadState.InstalledIdle(installed.absolutePath, installed.sizeBytes)
+                } else {
+                    GemmaModelLoadState.NotInstalled
+                }
                 throw e
             } catch (e: Exception) {
+                _partialDownloadBytes.value = modelFileManager.getPartialDownloadBytes()
                 val installed = modelFileManager.findInstalledModel()
                 _gemmaState.value = GemmaModelLoadState.Error(
                     message = e.message ?: "모델 다운로드 중 오류가 발생했습니다.",
@@ -197,19 +220,34 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
     fun cancelGemmaModelDownload() {
         modelDownloadJob?.cancel()
         modelDownloadJob = null
-        refreshGemmaModelStatus()
+        _partialDownloadBytes.value = modelFileManager.getPartialDownloadBytes()
+        val installed = modelFileManager.findInstalledModel()
+        _gemmaState.value = if (installed != null) {
+            GemmaModelLoadState.InstalledIdle(installed.absolutePath, installed.sizeBytes)
+        } else {
+            GemmaModelLoadState.NotInstalled
+        }
     }
 
     fun importGemmaModelFromUri(uri: Uri) {
         if (modelDownloadJob?.isActive == true) return
         modelDownloadJob = viewModelScope.launch {
             try {
-                _gemmaState.value = GemmaModelLoadState.Importing
-                val info = modelFileManager.importModelFromUri(uri)
+                _gemmaState.value = GemmaModelLoadState.Importing(0L, 0L, isBackupExport = false)
+                val info = modelFileManager.importModelFromUri(uri) { copied, total ->
+                    _gemmaState.value = GemmaModelLoadState.Importing(copied, total, isBackupExport = false)
+                }
+                _partialDownloadBytes.value = 0L
+                _recoverableDownloadModel.value = null
                 _gemmaState.value = GemmaModelLoadState.InstalledIdle(info.absolutePath, info.sizeBytes)
-                _toastEvents.tryEmit("Gemma 4 E4B 모델 파일을 불러왔습니다.")
+                _toastEvents.tryEmit("Gemma 4 E4B 모델 파일을 등록했습니다. 이제 인터넷 없이 사진 분석이 가능합니다!")
             } catch (e: CancellationException) {
-                refreshGemmaModelStatus()
+                val installed = modelFileManager.findInstalledModel()
+                _gemmaState.value = if (installed != null) {
+                    GemmaModelLoadState.InstalledIdle(installed.absolutePath, installed.sizeBytes)
+                } else {
+                    GemmaModelLoadState.NotInstalled
+                }
                 throw e
             } catch (e: Exception) {
                 val installed = modelFileManager.findInstalledModel()
@@ -217,6 +255,53 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
                     message = e.message ?: "모델 파일 불러오기에 실패했습니다.",
                     hasModelFile = installed != null
                 )
+            }
+        }
+    }
+
+    fun restoreRecoverableDownloadModel() {
+        val candidate = _recoverableDownloadModel.value ?: return
+        importGemmaModelFromUri(candidate.uri)
+    }
+
+    fun backupGemmaModelToDownloads() {
+        if (modelDownloadJob?.isActive == true) return
+        val previousState = _gemmaState.value
+        modelDownloadJob = viewModelScope.launch {
+            try {
+                _gemmaState.value = GemmaModelLoadState.Importing(0L, 0L, isBackupExport = true)
+                val savedLocation = modelFileManager.backupInstalledModelToDownloads { copied, total ->
+                    _gemmaState.value = GemmaModelLoadState.Importing(copied, total, isBackupExport = true)
+                }
+                val installed = modelFileManager.findInstalledModel()
+                _gemmaState.value = if (installed != null) {
+                    if (previousState is GemmaModelLoadState.Ready) previousState
+                    else GemmaModelLoadState.InstalledIdle(installed.absolutePath, installed.sizeBytes)
+                } else {
+                    GemmaModelLoadState.NotInstalled
+                }
+                _toastEvents.tryEmit("백업 완료: $savedLocation (앱을 삭제해도 파일이 유지됩니다)")
+            } catch (e: CancellationException) {
+                val installed = modelFileManager.findInstalledModel()
+                _gemmaState.value = if (installed != null) {
+                    if (previousState is GemmaModelLoadState.Ready) previousState
+                    else GemmaModelLoadState.InstalledIdle(installed.absolutePath, installed.sizeBytes)
+                } else {
+                    GemmaModelLoadState.NotInstalled
+                }
+                throw e
+            } catch (e: Exception) {
+                val installed = modelFileManager.findInstalledModel()
+                _gemmaState.value = if (installed != null) {
+                    if (previousState is GemmaModelLoadState.Ready) previousState
+                    else GemmaModelLoadState.InstalledIdle(installed.absolutePath, installed.sizeBytes)
+                } else {
+                    GemmaModelLoadState.Error(
+                        message = e.message ?: "다운로드 폴더 백업에 실패했습니다.",
+                        hasModelFile = false
+                    )
+                }
+                _toastEvents.tryEmit(e.message ?: "다운로드 폴더 백업에 실패했습니다.")
             }
         }
     }
@@ -252,8 +337,10 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             engineManager.unload(null)
             modelFileManager.deleteInstalledModels()
+            _partialDownloadBytes.value = 0L
+            _recoverableDownloadModel.value = modelFileManager.findRecoverableDownloadModel()
             _gemmaState.value = GemmaModelLoadState.NotInstalled
-            _toastEvents.tryEmit("다운로드된 Gemma 4 E4B 모델을 삭제했습니다.")
+            _toastEvents.tryEmit("앱 내부의 Gemma 4 E4B 모델을 삭제했습니다.")
         }
     }
 
@@ -439,16 +526,16 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        // Online without Gemini API key -> fall back smoothly to offline crop when Gemma is installed.
+        // Online without Gemini API key -> route directly to Gemma 4 E4B on-device crop extraction (no API key needed).
         if (effectiveGeminiApiKey.isBlank()) {
             val installed = modelFileManager.findInstalledModel()
             if (installed != null) {
-                _toastEvents.tryEmit("GEMINI_API_KEY가 미설정되어 오프라인 크롭 모드로 전환합니다.")
+                _toastEvents.tryEmit("API 키 없이 Gemma 4 온디바이스 크롭 모드로 메뉴를 추출합니다.")
                 openMenuCropper(uris.first())
             } else {
                 _menuState.update {
                     it.copy(
-                        errorBanner = "온라인 전체 메뉴 파싱을 사용하려면 설정에서 GEMINI_API_KEY를 입력하거나, 오프라인 사용을 위해 Gemma 4 E4B 모델을 설치해 주세요."
+                        errorBanner = "설정에서 Gemma 4 E4B 온디바이스 모델(.litertlm)만 설치하면 API 키·인터넷 없이도 메뉴판 분석이 가능합니다. (온라인 전체 자동 파싱은 GEMINI_API_KEY 사용)"
                     )
                 }
             }

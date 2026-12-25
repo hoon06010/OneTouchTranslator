@@ -79,7 +79,7 @@ internal fun resolveTopEngineBadge(
                 gemmaState is GemmaModelLoadState.Ready ||
                 gemmaState is GemmaModelLoadState.Inferring
             EngineStatusBadge(
-                label = "Gemma 4 (온디바이스 VLM) · 오프라인 크롭",
+                label = "Gemma 4 (온디바이스 VLM) · 크롭 분석",
                 tone = if (isGemmaReady) TdsBadgeTone.SUCCESS else TdsBadgeTone.WARNING
             )
         }
@@ -113,12 +113,18 @@ internal fun resolveGemmaStatusBadge(state: GemmaModelLoadState): EngineStatusBa
         label = "Gemma 4 (온디바이스 VLM) · ${state.progressPercent}%",
         tone = TdsBadgeTone.PRIMARY
     )
-    GemmaModelLoadState.Importing -> EngineStatusBadge(
-        label = "Gemma 4 (온디바이스 VLM) · 불러오는 중",
+    is GemmaModelLoadState.Importing -> EngineStatusBadge(
+        label = if (state.isBackupExport) {
+            "Gemma 4 (온디바이스 VLM) · 백업 ${state.progressPercent}%"
+        } else if (state.totalBytes > 0L) {
+            "Gemma 4 (온디바이스 VLM) · 불러오기 ${state.progressPercent}%"
+        } else {
+            "Gemma 4 (온디바이스 VLM) · 불러오는 중"
+        },
         tone = TdsBadgeTone.PRIMARY
     )
     is GemmaModelLoadState.InstalledIdle -> EngineStatusBadge(
-        label = "Gemma 4 (온디바이스 VLM) · 대기",
+        label = "Gemma 4 (온디바이스 VLM) · 준비됨",
         tone = TdsBadgeTone.SUCCESS
     )
     is GemmaModelLoadState.Loading -> EngineStatusBadge(

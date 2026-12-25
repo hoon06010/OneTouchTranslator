@@ -130,6 +130,8 @@ fun OneTouchTranslatorScreen(
 
     val activeTab by visionViewModel.activeTab.collectAsStateWithLifecycle()
     val gemmaState by visionViewModel.gemmaState.collectAsStateWithLifecycle()
+    val partialGemmaBytes by visionViewModel.partialDownloadBytes.collectAsStateWithLifecycle()
+    val recoverableGemmaModel by visionViewModel.recoverableDownloadModel.collectAsStateWithLifecycle()
     val productState by visionViewModel.productState.collectAsStateWithLifecycle()
     val menuState by visionViewModel.menuState.collectAsStateWithLifecycle()
 
@@ -491,6 +493,8 @@ fun OneTouchTranslatorScreen(
                 isWifi = isWifi,
                 modelState = modelState,
                 gemmaState = gemmaState,
+                partialGemmaBytes = partialGemmaBytes,
+                recoverableGemmaModel = recoverableGemmaModel,
                 ttsReadiness = ttsReadiness,
                 onSaveApiKey = viewModel::saveApiKey,
                 onClearApiKey = viewModel::clearApiKey,
@@ -500,6 +504,8 @@ fun OneTouchTranslatorScreen(
                 onDownloadGemmaModel = visionViewModel::startGemmaModelDownload,
                 onCancelGemmaDownload = visionViewModel::cancelGemmaModelDownload,
                 onImportGemmaModel = onImportGemmaModelFile,
+                onRestoreRecoverableGemmaModel = visionViewModel::restoreRecoverableDownloadModel,
+                onBackupGemmaModel = visionViewModel::backupGemmaModelToDownloads,
                 onPreloadGemmaModel = visionViewModel::preloadGemmaModel,
                 onUnloadGemmaModel = visionViewModel::unloadGemmaModel,
                 onDeleteGemmaModel = visionViewModel::deleteGemmaModel,

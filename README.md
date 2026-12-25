@@ -50,11 +50,14 @@ UI 전체는 **TDS Mobile 디자인 시스템**(`ui/theme/TdsTokens.kt`, `ui/the
 
 ## 모델 및 API 키 설정 가이드
 
-### 1. 온디바이스 `Gemma 4 E4B` (`.litertlm`, 약 3.65GB) 설치
-대용량 모델 파일은 APK에 포함되지 않으며, 아래 3가지 방법 중 하나로 기기에 준비할 수 있습니다.
-1. **인앱 다운로드:** 우상단 **설정** → **`Wi-Fi에서 Gemma 4 E4B 다운로드`** (이어받기 지원).
-2. **기기 파일 불러오기 (오프라인):** PC나 SD카드에서 복사한 `gemma-4-E4B-it.litertlm`을 **설정** → **`기기 파일에서 불러오기 (.litertlm)`** 로 선택.
-3. **개발용 `adb push`:**
+### 1. 온디바이스 `Gemma 4 E4B` (`.litertlm`, 약 3.49GB) 설치 및 보존
+`Gemma 4 E4B`만 설치하면 **`GEMINI_API_KEY`·`UPSTAGE_API_KEY`나 인터넷 연결 없이 온디바이스 단독으로 상품 사진 번역과 메뉴판 크롭 분석이 모두 동작**합니다.
+1. **인앱 다운로드 (DoH DNS 폴백 + 자동 이어받기):** 우상단 **설정** → **`Wi-Fi에서 Gemma 4 E4B 다운로드`**. 시스템 DNS가 `huggingface.co`를 찾지 못할 때 Cloudflare(`1.1.1.1`)/Google(`8.8.8.8`) DoH로 자동 우회하며, 네트워크 일시 끊김 시 `.part` 이어받기를 자동 재시도합니다.
+2. **브라우저 다운로드 / 기기 파일 불러오기 (오프라인):** **설정** → **`브라우저로 다운로드`**(또는 PC/SD카드 복사)로 `Download` 폴더에 받은 `.litertlm` 파일을 **`기기 파일에서 불러오기 (.litertlm)`** 로 선택하면 진행률 표시와 함께 등록됩니다.
+3. **앱 삭제 대비 영구 백업 & 덮어쓰기 업데이트:**
+   - 설치 후 **`Download 폴더에 영구 백업`** 을 누르면 `내 파일 → 다운로드(Download) → OneTouchTranslator/gemma-4-E4B-it.litertlm`에 보관되어 앱을 삭제해도 파일이 유지됩니다.
+   - 고정 디버그 서명키(`app/debug.keystore`)가 적용되어 새 APK 설치 시 앱 삭제 없이 그대로 덮어쓰기 업데이트(모델·설정 유지)할 수 있습니다.
+4. **개발용 `adb push`:**
    ```bash
    adb push gemma-4-E4B-it.litertlm /data/local/tmp/gemma-4-E4B-it.litertlm
    adb shell run-as com.onetouch.translator mkdir -p files/models

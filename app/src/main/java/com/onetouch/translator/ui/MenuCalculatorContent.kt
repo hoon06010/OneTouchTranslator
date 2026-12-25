@@ -101,8 +101,8 @@ internal fun MenuCalculatorContent(
     val onlineReady = isOnline && hasGeminiApiKey
     val modeLabel = when {
         onlineReady -> "온라인 · Gemini Vision 전체 메뉴 자동 추출"
-        !isOnline -> "오프라인 · 영역 크롭 후 Gemma 4 온디바이스 누적 추출"
-        else -> "GEMINI_API_KEY 미설정 · 오프라인 크롭 추출 가능"
+        !isOnline -> "오프라인 · Gemma 4 온디바이스 크롭 누적 추출"
+        else -> "Gemma 4 온디바이스 크롭 추출 모드 (API 키·인터넷 불필요)"
     }
     val modeTone = if (onlineReady) TdsBadgeTone.SUCCESS else TdsBadgeTone.WARNING
 
@@ -275,7 +275,7 @@ internal fun MenuCalculatorContent(
                         )
                     }
                     TdsBadge(
-                        text = if (onlineReady) "Gemini Vision 준비됨" else "오프라인 크롭 가능",
+                        text = if (onlineReady) "Gemini Vision 준비됨" else "Gemma 4 온디바이스 크롭 모드",
                         tone = modeTone
                     )
                     Text(
@@ -285,7 +285,7 @@ internal fun MenuCalculatorContent(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "온라인에서는 Gemini Vision으로 메뉴 전체를 한 번에 정리하고, 오프라인에서는 영역을 크롭해 3~5개씩 누적 추가해요.",
+                        text = "API 키나 인터넷 없이도 Gemma 4 온디바이스 모델만으로 영역을 크롭해 3~5개씩 누적 추출할 수 있어요. (온라인 + Gemini 키 설정 시 전체 자동 추출)",
                         color = TdsColors.grey700,
                         fontSize = 14.sp,
                         lineHeight = 20.sp,
@@ -293,7 +293,7 @@ internal fun MenuCalculatorContent(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     TdsButton(
-                        text = "오프라인 크롭으로 3~5개만 찍기",
+                        text = "Gemma 4 온디바이스 크롭으로 3~5개 찍기",
                         onClick = onForceOfflineCropCamera,
                         enabled = !state.isParsing,
                         size = TdsButtonSize.MEDIUM,

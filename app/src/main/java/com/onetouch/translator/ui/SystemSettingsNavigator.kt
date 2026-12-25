@@ -38,6 +38,11 @@ object SystemSettingsNavigator {
         launchFirstAvailable(context, listOf(intent, Intent(Settings.ACTION_SETTINGS)))
     }
 
+    fun openBrowserUrl(context: Context, url: String) {
+        val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        launchFirstAvailable(context, listOf(viewIntent))
+    }
+
     private fun launchFirstAvailable(context: Context, intents: List<Intent>) {
         for (intent in intents) {
             val resolved = intent.apply {
