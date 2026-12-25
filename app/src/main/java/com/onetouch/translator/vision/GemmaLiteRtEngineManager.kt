@@ -264,12 +264,10 @@ class GemmaLiteRtEngineManager internal constructor(
         val cleaned = inputText.trim()
         require(cleaned.isNotEmpty()) { "번역할 텍스트를 입력해 주세요." }
 
-        val userPrompt = when (direction) {
-            TranslationDirection.KO_TO_VI ->
-                "다음 한국어 문장을 원문(ko)으로 유지하고 베트남 현지인이 자연스럽게 이해하는 구어체 베트남어(vi)로 번역해 JSON으로 출력하세요:\n$cleaned"
-            TranslationDirection.VI_TO_KO ->
-                "다음 베트남어 문장을 원문(vi)으로 유지하고 한국인 여행객이 바로 이해하는 자연스러운 한국어(ko)로 번역해 JSON으로 출력하세요:\n$cleaned"
-        }
+        // Fast path: ask ONLY for the translated sentence (plain text). Echoing the source inside a
+        // JSON object roughly doubled the decoded tokens, and constrained decoding forced a second
+        // full inference whenever it failed.
+        val userPrompt = cleaned
 
         mutex.withLock {
             executeWithCpuFallbackLocked(
@@ -277,7 +275,7 @@ class GemmaLiteRtEngineManager internal constructor(
                 imageFilePath = null,
                 systemInstruction = textTranslationSystemInstruction(direction),
                 userPrompt = userPrompt,
-                responseJsonSchema = TRANSLATION_RESPONSE_JSON_SCHEMA,
+                responseJsonSchema = null,
                 maxOutputTokens = TEXT_TRANSLATION_MAX_OUTPUT_TOKENS,
                 emptyOutputErrorMessage = "온디바이스 Gemma 4 모델이 번역 결과를 생성하지 못했습니다. 문장을 다시 입력해 주세요.",
                 parseAndValidate = { raw ->
@@ -286,6 +284,32 @@ class GemmaLiteRtEngineManager internal constructor(
                         sourceInput = cleaned,
                         direction = direction
                     )
+                }
+            )
+        }
+    }
+
+    /**
+     * Generic single-pass, text-only generation (no image, no constrained decoding).
+     * Used by the fast OCR -> text LLM pipeline for product summaries and batched menu-name translation.
+     */
+    suspend fun generateText(
+        modelPath: String,
+        systemInstruction: String,
+        userPrompt: String,
+        maxOutputTokens: Int
+    ): Pair<String, GemmaActiveBackend> = withContext(engineDispatcher) {
+        mutex.withLock {
+            executeWithCpuFallbackLocked(
+                modelPath = modelPath,
+                imageFilePath = null,
+                systemInstruction = systemInstruction,
+                userPrompt = userPrompt,
+                responseJsonSchema = null,
+                maxOutputTokens = maxOutputTokens,
+                emptyOutputErrorMessage = "온디바이스 Gemma 4 모델이 응답을 생성하지 못했습니다.",
+                parseAndValidate = { raw ->
+                    VisionOutputParsers.sanitizeModelOutput(raw).takeIf { it.isNotBlank() }
                 }
             )
         }
@@ -322,7 +346,7 @@ class GemmaLiteRtEngineManager internal constructor(
         imageFilePath: String?,
         systemInstruction: String,
         userPrompt: String,
-        responseJsonSchema: String,
+        responseJsonSchema: String?,
         maxOutputTokens: Int,
         emptyOutputErrorMessage: String,
         parseAndValidate: (String) -> T?
@@ -375,20 +399,29 @@ class GemmaLiteRtEngineManager internal constructor(
 
     private fun initializeWithGpuFallbackLocked(modelPath: String): GemmaActiveBackend {
         val cacheDirPath = cacheDirProvider()
+        val hint = readBackendHint(cacheDirPath, modelPath)
+
+        // 0. Skip attempts that previously failed on this device (stored hint, refreshed periodically).
+        if (hint == GemmaActiveBackend.CPU_FALLBACK) {
+            return initializeCpuOnlyLocked(modelPath)
+        }
 
         // 1. Primary attempt: GPU Delegate for both text decoder and vision encoder.
-        onStateChanged(GemmaModelLoadState.Loading(tryingGpu = true))
-        try {
-            return initializeBackendLocked(
-                modelPath = modelPath,
-                cacheDirPath = cacheDirPath,
-                backend = GemmaActiveBackend.GPU
-            )
-        } catch (gpuError: Throwable) {
-            Log.w(TAG, "LiteRT-LM full GPU initialization failed; trying CPU text + GPU vision hybrid", gpuError)
+        if (hint != GemmaActiveBackend.HYBRID_GPU_VISION) {
+            onStateChanged(GemmaModelLoadState.Loading(tryingGpu = true))
+            try {
+                return initializeBackendLocked(
+                    modelPath = modelPath,
+                    cacheDirPath = cacheDirPath,
+                    backend = GemmaActiveBackend.GPU
+                )
+            } catch (gpuError: Throwable) {
+                Log.w(TAG, "LiteRT-LM full GPU initialization failed; trying CPU text + GPU vision hybrid", gpuError)
+            }
         }
 
         // 2. Secondary attempt: CPU text decoder + GPU vision encoder (avoids 4B decoder GPU buffer limits).
+        onStateChanged(GemmaModelLoadState.Loading(tryingGpu = true))
         try {
             return initializeBackendLocked(
                 modelPath = modelPath,
@@ -401,6 +434,25 @@ class GemmaLiteRtEngineManager internal constructor(
 
         // 3. Universal fallback: CPU backend for both text and vision.
         return initializeCpuOnlyLocked(modelPath)
+    }
+
+    private fun backendHintFile(cacheDirPath: String): File = File(cacheDirPath, BACKEND_HINT_FILE_NAME)
+
+    private fun readBackendHint(cacheDirPath: String, modelPath: String): GemmaActiveBackend? = runCatching {
+        val file = backendHintFile(cacheDirPath)
+        if (!file.isFile) return@runCatching null
+        val parts = file.readText().split('\n')
+        if (parts.size < 3 || parts[0] != modelPath) return@runCatching null
+        val savedAt = parts[2].trim().toLongOrNull() ?: return@runCatching null
+        if (System.currentTimeMillis() - savedAt > BACKEND_HINT_TTL_MS) return@runCatching null
+        GemmaActiveBackend.entries.firstOrNull { it.name == parts[1].trim() }
+    }.getOrNull()
+
+    private fun writeBackendHint(modelPath: String, backend: GemmaActiveBackend) {
+        runCatching {
+            backendHintFile(cacheDirProvider())
+                .writeText("$modelPath\n${backend.name}\n${System.currentTimeMillis()}")
+        }
     }
 
     private fun initializeCpuOnlyLocked(modelPath: String): GemmaActiveBackend {
@@ -437,6 +489,7 @@ class GemmaLiteRtEngineManager internal constructor(
         engine = candidate
         loadedModelPath = modelPath
         activeBackend = backend
+        writeBackendHint(modelPath, backend)
         onStateChanged(GemmaModelLoadState.Ready(backend, modelPath))
         return backend
     }
@@ -453,7 +506,7 @@ class GemmaLiteRtEngineManager internal constructor(
         imageFilePath: String?,
         systemInstruction: String,
         userPrompt: String,
-        responseJsonSchema: String,
+        responseJsonSchema: String?,
         maxOutputTokens: Int,
         emptyOutputErrorMessage: String,
         parseAndValidate: (String) -> T?
@@ -462,6 +515,19 @@ class GemmaLiteRtEngineManager internal constructor(
         onStateChanged(GemmaModelLoadState.Inferring(backend))
 
         try {
+            if (responseJsonSchema == null) {
+                // Plain-text fast path: exactly ONE inference, no constrained-decoding retry.
+                val raw = executeSingleConversationAttemptLocked(
+                    liveEngine = liveEngine,
+                    imageFilePath = imageFilePath,
+                    systemInstruction = systemInstruction,
+                    userPrompt = userPrompt,
+                    maxOutputTokens = maxOutputTokens,
+                    responseJsonSchema = null
+                )
+                return parseAndValidate(raw) ?: throw IllegalStateException(emptyOutputErrorMessage)
+            }
+
             var constrainedFailure: Throwable? = null
             val constrainedParsed = try {
                 val constrainedRaw = executeSingleConversationAttemptLocked(
@@ -580,7 +646,9 @@ class GemmaLiteRtEngineManager internal constructor(
         const val MAX_IMAGES_PER_CONVERSATION = 1
         const val PRODUCT_MAX_OUTPUT_TOKENS = 640
         const val MENU_MAX_OUTPUT_TOKENS = 1024
-        const val TEXT_TRANSLATION_MAX_OUTPUT_TOKENS = 384
+        const val TEXT_TRANSLATION_MAX_OUTPUT_TOKENS = 256
+        internal const val BACKEND_HINT_FILE_NAME = "gemma_backend_hint.txt"
+        private const val BACKEND_HINT_TTL_MS = 3L * 24L * 60L * 60L * 1000L
 
         internal fun extractTextFromMessage(message: Message): String {
             val items = message.contents.contents
@@ -596,15 +664,15 @@ class GemmaLiteRtEngineManager internal constructor(
 
         internal fun textTranslationSystemInstruction(direction: TranslationDirection): String = when (direction) {
             TranslationDirection.KO_TO_VI -> """
-                당신은 베트남 여행자를 위한 한국어→베트남어 온디바이스 통역사입니다.
-                식당·택시·쇼핑·호텔 상황에서 현지인이 바로 이해할 수 있는 정중하고 자연스러운 베트남어 구어체(성조 정확 유지)로 번역하세요.
-                반드시 {"ko":"한국어 원문","vi":"베트남어 번역"} 형식의 JSON 객체만 출력하세요.
+                당신은 베트남 여행자를 위한 한국어→베트남어 통역사입니다.
+                입력된 한국어를 현지인이 바로 이해하는 정중하고 자연스러운 베트남어 구어체(성조 정확 유지)로 번역하세요.
+                설명·따옴표·원문 반복 없이 베트남어 번역문 한 줄만 출력하세요.
             """.trimIndent()
 
             TranslationDirection.VI_TO_KO -> """
-                당신은 베트남 여행자를 위한 베트남어→한국어 온디바이스 통역사입니다.
-                베트남 현지인의 말을 한국인 여행객이 즉시 이해할 수 있는 자연스럽고 예의 바른 한국어로 번역하세요.
-                반드시 {"ko":"한국어 번역","vi":"베트남어 원문"} 형식의 JSON 객체만 출력하세요.
+                당신은 베트남 여행자를 위한 베트남어→한국어 통역사입니다.
+                입력된 베트남어를 한국인 여행객이 즉시 이해하는 자연스럽고 예의 바른 한국어로 번역하세요.
+                설명·따옴표·원문 반복 없이 한국어 번역문 한 줄만 출력하세요.
             """.trimIndent()
         }
 

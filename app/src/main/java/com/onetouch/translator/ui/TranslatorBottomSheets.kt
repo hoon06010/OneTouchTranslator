@@ -52,7 +52,9 @@ import com.onetouch.translator.BuildConfig
 import com.onetouch.translator.data.AppSettings
 import com.onetouch.translator.model.HybridModeRouter
 import com.onetouch.translator.model.PhraseCategory
+import com.onetouch.translator.model.GeminiModel
 import com.onetouch.translator.model.SolarModel
+import com.onetouch.translator.model.VisionPipeline
 import com.onetouch.translator.model.TranslationDirection
 import com.onetouch.translator.model.TranslationEngine
 import com.onetouch.translator.model.TranslationHistoryEntry
@@ -538,6 +540,11 @@ internal fun SettingsBottomSheet(
     onUnloadGemmaModel: () -> Unit,
     onDeleteGemmaModel: () -> Unit,
     onSelectSolarModel: (SolarModel) -> Unit,
+    onSelectGeminiModel: (GeminiModel) -> Unit = {},
+    onSelectVisionPipeline: (VisionPipeline) -> Unit = {},
+    onSelectOcrPostProcessor: (com.onetouch.translator.model.OcrPostProcessor) -> Unit = {},
+    onTogglePreloadGemma: (Boolean) -> Unit = {},
+    onClearTranslationCache: () -> Unit = {},
     onSelectMode: (TranslationMode) -> Unit,
     onToggleAutoRecord: (Boolean) -> Unit,
     onToggleAutoPlayTts: (Boolean) -> Unit,
@@ -621,6 +628,49 @@ internal fun SettingsBottomSheet(
                     selected = settings.translationMode == mode,
                     border = if (index > 0) TdsListRowBorder.INDENTED else TdsListRowBorder.NONE,
                     onClick = { onSelectMode(mode) }
+                )
+            }
+
+            TdsBorder(variant = TdsBorderVariant.HEIGHT16)
+
+            // Section 2-b: Photo pipeline (fast OCR -> text LLM vs. original image VLM)
+            TdsListHeader(
+                description = "상품 번역 · 메뉴 계산서",
+                title = "사진 분석 방식"
+            )
+            VisionPipeline.entries.forEachIndexed { index, pipeline ->
+                SelectableOptionListRow(
+                    title = pipeline.label,
+                    description = pipeline.description,
+                    selected = settings.visionPipeline == pipeline,
+                    border = if (index > 0) TdsListRowBorder.INDENTED else TdsListRowBorder.NONE,
+                    onClick = { onSelectVisionPipeline(pipeline) }
+                )
+            }
+            TdsListHeader(
+                title = "OCR 후 번역·정리 모델 (고속 모드)",
+                titleTypography = TdsTypographyToken.T6
+            )
+            com.onetouch.translator.model.OcrPostProcessor.entries.forEachIndexed { index, processor ->
+                SelectableOptionListRow(
+                    title = processor.label,
+                    description = processor.description,
+                    selected = settings.ocrPostProcessor == processor,
+                    border = if (index > 0) TdsListRowBorder.INDENTED else TdsListRowBorder.NONE,
+                    onClick = { onSelectOcrPostProcessor(processor) }
+                )
+            }
+            TdsListHeader(
+                title = "Gemini 모델 (정밀 모드 · OCR 후처리 공용)",
+                titleTypography = TdsTypographyToken.T6
+            )
+            GeminiModel.entries.forEachIndexed { index, model ->
+                SelectableOptionListRow(
+                    title = model.label,
+                    description = "${model.modelId} · ${model.description}",
+                    selected = settings.geminiModel == model,
+                    border = if (index > 0) TdsListRowBorder.INDENTED else TdsListRowBorder.NONE,
+                    onClick = { onSelectGeminiModel(model) }
                 )
             }
 
@@ -1163,6 +1213,27 @@ internal fun SettingsBottomSheet(
                 border = TdsListRowBorder.INDENTED,
                 onCheckedChange = onToggleAutoPlayTts
             )
+            SettingToggleListRow(
+                title = "앱 시작 시 Gemma 4 미리 로드",
+                description = "첫 오프라인 번역·분석의 모델 로딩(10~30초)을 백그라운드에서 미리 끝내요 (메모리 사용 증가)",
+                checked = settings.preloadGemmaOnLaunch,
+                border = TdsListRowBorder.INDENTED,
+                onCheckedChange = onTogglePreloadGemma
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 8.dp)
+            ) {
+                TdsButton(
+                    text = "번역 캐시 비우기 (자주 쓰는 문장 즉시 응답 초기화)",
+                    onClick = onClearTranslationCache,
+                    size = TdsButtonSize.MEDIUM,
+                    color = TdsButtonColor.DARK,
+                    style = TdsButtonStyle.WEAK,
+                    modifier = Modifier.weight(1f)
+                )
+            }
 
             TdsListHeader(
                 title = "TTS 읽기 속도",

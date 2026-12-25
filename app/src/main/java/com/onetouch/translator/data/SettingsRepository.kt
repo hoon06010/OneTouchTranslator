@@ -1,11 +1,14 @@
 package com.onetouch.translator.data
 
 import com.onetouch.translator.BuildConfig
+import com.onetouch.translator.model.GeminiModel
 import com.onetouch.translator.model.HybridModeRouter
+import com.onetouch.translator.model.OcrPostProcessor
 import com.onetouch.translator.model.SolarModel
 import com.onetouch.translator.model.TranslationDirection
 import com.onetouch.translator.model.TranslationMode
 import com.onetouch.translator.model.TtsSpeechRate
+import com.onetouch.translator.model.VisionPipeline
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,7 +17,11 @@ data class AppSettings(
     val customApiKey: String = "",
     val geminiApiKey: String = "",
     val krwPer1000Vnd: Double = SettingsRepository.DEFAULT_KRW_PER_1000_VND,
-    val solarModel: SolarModel = SolarModel.SOLAR_PRO_4,
+    val solarModel: SolarModel = SolarModel.SOLAR_MINI_4_5,
+    val geminiModel: GeminiModel = GeminiModel.FLASH_2_5,
+    val visionPipeline: VisionPipeline = VisionPipeline.FAST_OCR,
+    val ocrPostProcessor: OcrPostProcessor = OcrPostProcessor.AUTO,
+    val preloadGemmaOnLaunch: Boolean = true,
     val translationMode: TranslationMode = TranslationMode.AUTO,
     val direction: TranslationDirection = TranslationDirection.KO_TO_VI,
     val autoRecordOnLaunch: Boolean = true,
@@ -39,7 +46,11 @@ class SettingsRepository(
         val exchangeRate = exchangeRateRaw?.toDoubleOrNull()
             ?.takeIf { it in MIN_EXCHANGE_RATE..MAX_EXCHANGE_RATE }
             ?: DEFAULT_KRW_PER_1000_VND
-        val solarModelName = storage.getString(KEY_SOLAR_MODEL, SolarModel.SOLAR_PRO_4.name)
+        val solarModelName = storage.getString(KEY_SOLAR_MODEL, SolarModel.SOLAR_MINI_4_5.name)
+        val geminiModelName = storage.getString(KEY_GEMINI_MODEL, GeminiModel.FLASH_2_5.name)
+        val visionPipelineName = storage.getString(KEY_VISION_PIPELINE, VisionPipeline.FAST_OCR.name)
+        val ocrPostProcessorName = storage.getString(KEY_OCR_POST_PROCESSOR, OcrPostProcessor.AUTO.name)
+        val preloadGemma = storage.getBoolean(KEY_PRELOAD_GEMMA_ON_LAUNCH, true)
         val modeName = storage.getString(KEY_TRANSLATION_MODE, TranslationMode.AUTO.name)
         val directionName = storage.getString(KEY_DIRECTION, TranslationDirection.KO_TO_VI.name)
         val autoRecord = storage.getBoolean(KEY_AUTO_RECORD_ON_LAUNCH, true)
@@ -51,6 +62,10 @@ class SettingsRepository(
             geminiApiKey = geminiApiKey,
             krwPer1000Vnd = exchangeRate,
             solarModel = SolarModel.fromNameOrDefault(solarModelName),
+            geminiModel = GeminiModel.fromNameOrDefault(geminiModelName),
+            visionPipeline = VisionPipeline.fromNameOrDefault(visionPipelineName),
+            ocrPostProcessor = OcrPostProcessor.fromNameOrDefault(ocrPostProcessorName),
+            preloadGemmaOnLaunch = preloadGemma,
             translationMode = TranslationMode.entries.firstOrNull { it.name == modeName }
                 ?: TranslationMode.AUTO,
             direction = TranslationDirection.entries.firstOrNull { it.name == directionName }
@@ -102,6 +117,26 @@ class SettingsRepository(
         _settings.value = _settings.value.copy(solarModel = model)
     }
 
+    fun setGeminiModel(model: GeminiModel) {
+        storage.putString(KEY_GEMINI_MODEL, model.name)
+        _settings.value = _settings.value.copy(geminiModel = model)
+    }
+
+    fun setVisionPipeline(pipeline: VisionPipeline) {
+        storage.putString(KEY_VISION_PIPELINE, pipeline.name)
+        _settings.value = _settings.value.copy(visionPipeline = pipeline)
+    }
+
+    fun setOcrPostProcessor(processor: OcrPostProcessor) {
+        storage.putString(KEY_OCR_POST_PROCESSOR, processor.name)
+        _settings.value = _settings.value.copy(ocrPostProcessor = processor)
+    }
+
+    fun setPreloadGemmaOnLaunch(enabled: Boolean) {
+        storage.putBoolean(KEY_PRELOAD_GEMMA_ON_LAUNCH, enabled)
+        _settings.value = _settings.value.copy(preloadGemmaOnLaunch = enabled)
+    }
+
     fun setTranslationMode(mode: TranslationMode) {
         storage.putString(KEY_TRANSLATION_MODE, mode.name)
         _settings.value = _settings.value.copy(translationMode = mode)
@@ -150,6 +185,10 @@ class SettingsRepository(
         private const val KEY_GEMINI_API_KEY = "gemini_api_key"
         private const val KEY_KRW_PER_1000_VND = "krw_per_1000_vnd"
         private const val KEY_SOLAR_MODEL = "solar_model"
+        private const val KEY_GEMINI_MODEL = "gemini_model"
+        private const val KEY_VISION_PIPELINE = "vision_pipeline"
+        private const val KEY_OCR_POST_PROCESSOR = "ocr_post_processor"
+        private const val KEY_PRELOAD_GEMMA_ON_LAUNCH = "preload_gemma_on_launch"
         private const val KEY_TRANSLATION_MODE = "translation_mode"
         private const val KEY_DIRECTION = "translation_direction"
         private const val KEY_AUTO_RECORD_ON_LAUNCH = "auto_record_on_launch"

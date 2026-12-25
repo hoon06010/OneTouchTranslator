@@ -222,6 +222,25 @@ class GemmaRuntimeRepository private constructor(context: Context) {
         }
     }
 
+    /**
+     * Background warm-up without toasts: loads the engine (on the dedicated engine thread) so the
+     * first offline translation / analysis does not pay the 10-30 s native initialization cost.
+     */
+    fun preloadModelSilently() {
+        repoScope.launch {
+            try {
+                val installed = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    modelFileManager.findInstalledModel()
+                } ?: return@launch
+                engineManager.ensureLoaded(installed.absolutePath)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Lazily retried (with a visible error) on the first real request.
+            }
+        }
+    }
+
     fun unloadModel() {
         repoScope.launch {
             engineManager.unload(modelFileManager.findInstalledModel())

@@ -43,7 +43,7 @@ class TranslationDirectionAndPhrasebookTest {
         val repo = SettingsRepository(storage)
 
         assertEquals(TranslationMode.AUTO, repo.settings.value.translationMode)
-        assertEquals(SolarModel.SOLAR_PRO_4, repo.settings.value.solarModel)
+        assertEquals(SolarModel.SOLAR_MINI_4_5, repo.settings.value.solarModel)
         assertEquals(TranslationDirection.KO_TO_VI, repo.settings.value.direction)
         assertTrue(repo.settings.value.autoRecordOnLaunch)
         assertFalse(repo.settings.value.autoPlayTts)

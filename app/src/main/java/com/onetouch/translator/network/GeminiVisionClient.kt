@@ -2,6 +2,7 @@ package com.onetouch.translator.network
 
 import android.util.Base64
 import com.onetouch.translator.BuildConfig
+import com.onetouch.translator.model.GeminiModel
 import com.onetouch.translator.model.TranslationErrorKind
 import com.onetouch.translator.vision.MenuParseResponse
 import com.onetouch.translator.vision.ProductTranslationSummary
@@ -42,7 +43,8 @@ import kotlin.coroutines.resumeWithException
  */
 class GeminiVisionClient(
     private val httpClient: OkHttpClient = defaultHttpClient(),
-    private val apiKeyProvider: () -> String = { BuildConfig.GEMINI_API_KEY }
+    private val apiKeyProvider: () -> String = { BuildConfig.GEMINI_API_KEY },
+    private val modelProvider: () -> GeminiModel = { GeminiModel.FLASH_2_5 }
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -74,6 +76,38 @@ class GeminiVisionClient(
             val responseBody = executePost(payload, apiKey)
             parseProductGenerateResponse(responseBody)
         }
+
+    /**
+     * Text-only completion used to post-process OCR output. No image tokens are sent, so a
+     * request costs a small fraction of an image-based `parseMenuImages` call.
+     */
+    suspend fun completePlainText(systemInstruction: String, userPrompt: String, maxOutputTokens: Int): String =
+        withContext(Dispatchers.IO) {
+            val apiKey = requireApiKey()
+            val payload = buildPlainTextRequestPayload(systemInstruction, userPrompt, maxOutputTokens)
+            extractCandidateText(executePost(payload, apiKey))
+        }
+
+    internal fun buildPlainTextRequestPayload(
+        systemInstruction: String,
+        userPrompt: String,
+        maxOutputTokens: Int
+    ): String = buildJsonObject {
+        put("systemInstruction", buildJsonObject {
+            put("parts", buildJsonArray { add(buildJsonObject { put("text", systemInstruction) }) })
+        })
+        put("contents", buildJsonArray {
+            add(buildJsonObject {
+                put("role", "user")
+                put("parts", buildJsonArray { add(buildJsonObject { put("text", userPrompt) }) })
+            })
+        })
+        put("generationConfig", buildJsonObject {
+            put("temperature", 0.1)
+            put("maxOutputTokens", maxOutputTokens)
+            put("thinkingConfig", buildJsonObject { put("thinkingBudget", 0) })
+        })
+    }.toString()
 
     internal fun buildMenuRequestPayload(base64JpegImages: List<String>): String {
         val root = buildJsonObject {
@@ -107,6 +141,9 @@ class GeminiVisionClient(
             })
             put("generationConfig", buildJsonObject {
                 put("temperature", 0.1)
+                // Gemini 2.5 "thinking" adds several seconds of hidden reasoning tokens before the
+                // first output token; structured OCR-style extraction does not benefit from it.
+                put("thinkingConfig", buildJsonObject { put("thinkingBudget", 0) })
                 put("responseMimeType", "application/json")
                 put("responseSchema", menuResponseSchema())
             })
@@ -144,6 +181,9 @@ class GeminiVisionClient(
             })
             put("generationConfig", buildJsonObject {
                 put("temperature", 0.15)
+                // Gemini 2.5 "thinking" adds several seconds of hidden reasoning tokens before the
+                // first output token; structured OCR-style extraction does not benefit from it.
+                put("thinkingConfig", buildJsonObject { put("thinkingBudget", 0) })
                 put("responseMimeType", "application/json")
                 put("responseSchema", productResponseSchema())
             })
@@ -221,7 +261,7 @@ class GeminiVisionClient(
 
     private suspend fun executePost(payloadJson: String, apiKey: String): String {
         val request = Request.Builder()
-            .url(GEMINI_2_5_FLASH_ENDPOINT)
+            .url(endpointFor(modelProvider()))
             .addHeader("x-goog-api-key", apiKey)
             .addHeader("Content-Type", "application/json; charset=utf-8")
             .post(payloadJson.toRequestBody(JSON_MEDIA_TYPE))
@@ -377,17 +417,37 @@ class GeminiVisionClient(
     companion object {
         internal const val GEMINI_2_5_FLASH_ENDPOINT =
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+
+        internal fun endpointFor(model: GeminiModel): String =
+            "https://generativelanguage.googleapis.com/v1beta/models/${model.modelId}:generateContent"
+
+        /**
+         * Pre-opens TCP+TLS to the Gemini host so the first menu upload skips the handshake.
+         */
+        fun warmUpConnection(client: OkHttpClient = defaultHttpClient()) {
+            val request = Request.Builder().url("https://generativelanguage.googleapis.com/").head().build()
+            client.newCall(request).enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = Unit
+                override fun onResponse(call: Call, response: Response) {
+                    response.close()
+                }
+            })
+        }
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         internal const val CONNECT_TIMEOUT_SEC = 15L
         internal const val READ_TIMEOUT_SEC = 45L
         internal const val WRITE_TIMEOUT_SEC = 30L
 
-        internal fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
-            .readTimeout(READ_TIMEOUT_SEC, TimeUnit.SECONDS)
-            .writeTimeout(WRITE_TIMEOUT_SEC, TimeUnit.SECONDS)
-            .build()
+        private val sharedClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
+                .readTimeout(READ_TIMEOUT_SEC, TimeUnit.SECONDS)
+                .writeTimeout(WRITE_TIMEOUT_SEC, TimeUnit.SECONDS)
+                .build()
+        }
+
+        internal fun defaultHttpClient(): OkHttpClient = sharedClient
 
         private val MENU_SYSTEM_INSTRUCTION = """
             당신은 베트남 식당 메뉴판 분석 전문가입니다.

@@ -306,7 +306,8 @@ object VisionImageProcessor {
         maxLongEdge: Int = ImageCropMath.ONLINE_MENU_MAX_LONG_EDGE,
         jpegQuality: Int = ImageCropMath.ONLINE_MENU_JPEG_QUALITY
     ): PreparedImage = withContext(Dispatchers.Default) {
-        val upright = loadUprightBitmap(context, uri, decodeMaxLongEdge = MAX_DECODE_LONG_EDGE)
+        // Decode straight to ~maxLongEdge via inSampleSize (4x fewer pixels than a 3072px decode).
+        val upright = loadUprightBitmap(context, uri, decodeMaxLongEdge = maxLongEdge)
         val (targetW, targetH) = ImageCropMath.calculateScaledDimensions(
             width = upright.width,
             height = upright.height,
@@ -322,12 +323,12 @@ object VisionImageProcessor {
         }
 
         val jpegBytes = compressToJpegBytes(resized, jpegQuality)
-        val tempFile = writeTempJpeg(context, jpegBytes, prefix = "menu_page_")
 
+        // Online upload only needs the in-memory JPEG bytes; skip the temp-file write.
         PreparedImage(
             previewBitmap = resized,
             jpegBytes = jpegBytes,
-            tempFilePath = tempFile.absolutePath,
+            tempFilePath = "",
             width = resized.width,
             height = resized.height
         )

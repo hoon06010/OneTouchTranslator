@@ -14,21 +14,107 @@ enum class SolarModel(
 ) {
     SOLAR_PRO_4(
         modelId = "solar-pro-4",
-        label = "Solar Pro 4 (추천)",
+        label = "Solar Pro 4 (고품질)",
         shortBadge = "Solar Pro 4",
         description = "최고 번역 품질 · 여행 회화 뉘앙스 최적화"
     ),
     SOLAR_MINI_4_5(
         modelId = "solar-mini-4-5",
-        label = "Solar Mini 4.5 (초고속)",
+        label = "Solar Mini 4.5 (초고속 · 추천)",
         shortBadge = "Solar Mini 4.5",
         description = "빠른 응답 속도 · 가벼운 실시간 통역"
     );
 
     companion object {
         fun fromNameOrDefault(name: String?): SolarModel {
-            return entries.firstOrNull { it.name == name } ?: SOLAR_PRO_4
+            return entries.firstOrNull { it.name == name } ?: SOLAR_MINI_4_5
         }
+    }
+}
+
+/**
+ * Gemini vision models for online full-menu parsing (all run with `thinkingBudget = 0`).
+ */
+@Serializable
+enum class GeminiModel(
+    val modelId: String,
+    val label: String,
+    val shortBadge: String,
+    val description: String
+) {
+    FLASH_2_5(
+        modelId = "gemini-2.5-flash",
+        label = "Gemini 2.5 Flash (정확)",
+        shortBadge = "Gemini 2.5 Flash",
+        description = "손글씨·복잡한 메뉴판에 강함 · thinking 끔으로 고속화"
+    ),
+    FLASH_LITE_2_5(
+        modelId = "gemini-2.5-flash-lite",
+        label = "Gemini 2.5 Flash-Lite (초고속)",
+        shortBadge = "Gemini Flash-Lite",
+        description = "가장 빠른 응답 · 인쇄된 메뉴판에 적합"
+    );
+
+    companion object {
+        fun fromNameOrDefault(name: String?): GeminiModel =
+            entries.firstOrNull { it.name == name } ?: FLASH_2_5
+    }
+}
+
+/**
+ * How photos are turned into translations (product label & menu board).
+ */
+@Serializable
+enum class VisionPipeline(
+    val label: String,
+    val shortBadge: String,
+    val description: String
+) {
+    FAST_OCR(
+        label = "고속 모드 (추천 · OCR → 번역)",
+        shortBadge = "고속 OCR",
+        description = "온디바이스 OCR로 글자를 0.1초 만에 읽고, 텍스트만 번역 AI(Solar/Gemma)에 전달해요. 메뉴판은 크롭 없이 한 장 전체를 바로 계산서로 만들어요."
+    ),
+    VLM_PRECISE(
+        label = "정밀 모드 (이미지 AI 직접 분석)",
+        shortBadge = "정밀 VLM",
+        description = "기존 방식: Gemini Vision / Gemma 4 VLM이 이미지를 직접 봐요. 글자가 없는 그림·손글씨에 유리하지만 느려요."
+    );
+
+    companion object {
+        fun fromNameOrDefault(name: String?): VisionPipeline =
+            entries.firstOrNull { it.name == name } ?: FAST_OCR
+    }
+}
+
+/**
+ * Language model that post-processes OCR text (menu name translation, product summary).
+ * If the chosen cloud engine is unavailable (offline / no key / error), on-device Gemma is used.
+ */
+enum class OcrPostProcessor(
+    val label: String,
+    val description: String
+) {
+    AUTO(
+        label = "자동 (Solar → Gemma)",
+        description = "온라인이고 Upstage 키가 있으면 Solar, 아니면 Gemma 4 온디바이스. Gemini 크레딧은 쓰지 않아요."
+    ),
+    SOLAR(
+        label = "Upstage Solar",
+        description = "번역 탭에서 고른 Solar 모델을 사용해요. 실패/오프라인 시 Gemma로 대체해요."
+    ),
+    GEMMA(
+        label = "Gemma 4 온디바이스",
+        description = "인터넷·API 비용 없이 기기에서 처리해요. 기기 성능에 따라 느릴 수 있어요."
+    ),
+    GEMINI(
+        label = "Gemini (텍스트 전용)",
+        description = "이미지 대신 OCR 텍스트만 보내 크레딧 소모가 적어요. 실패/오프라인 시 Gemma로 대체해요."
+    );
+
+    companion object {
+        fun fromNameOrDefault(name: String?): OcrPostProcessor =
+            entries.firstOrNull { it.name == name } ?: AUTO
     }
 }
 

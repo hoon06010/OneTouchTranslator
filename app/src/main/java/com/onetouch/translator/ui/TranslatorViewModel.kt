@@ -11,7 +11,9 @@ import androidx.lifecycle.viewModelScope
 import com.onetouch.translator.data.AppSettings
 import com.onetouch.translator.data.SettingsRepository
 import com.onetouch.translator.data.SharedPreferencesStorage
+import com.onetouch.translator.data.TranslationCache
 import com.onetouch.translator.data.TranslationHistoryStore
+import com.onetouch.translator.model.GeminiModel
 import com.onetouch.translator.model.HybridModeRouter
 import com.onetouch.translator.model.SolarModel
 import com.onetouch.translator.model.TranslationDirection
@@ -22,6 +24,7 @@ import com.onetouch.translator.model.TranslationMode
 import com.onetouch.translator.model.TravelPhrase
 import com.onetouch.translator.model.TtsReadiness
 import com.onetouch.translator.model.TtsSpeechRate
+import com.onetouch.translator.model.VisionPipeline
 import com.onetouch.translator.model.VoicePipeline
 import com.onetouch.translator.network.NetworkConnectivityMonitor
 import com.onetouch.translator.network.TranslationException
@@ -56,7 +59,7 @@ sealed interface TranslatorUiState {
 
     data class Translating(
         val engine: TranslationEngine = TranslationEngine.SOLAR,
-        val solarModel: SolarModel = SolarModel.SOLAR_PRO_4,
+        val solarModel: SolarModel = SolarModel.SOLAR_MINI_4_5,
         val previewText: String = ""
     ) : TranslatorUiState
 
@@ -109,6 +112,12 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         )
     )
 
+    private val translationCache = TranslationCache(
+        SharedPreferencesStorage(
+            appContext.getSharedPreferences(TranslationCache.PREFS_NAME, Context.MODE_PRIVATE)
+        )
+    )
+
     private val networkMonitor = NetworkConnectivityMonitor(appContext)
     private val speechRecognizerManager = OnDeviceSpeechRecognizerManager(appContext)
     private val gemmaRuntime = GemmaRuntimeRepository.getInstance(appContext)
@@ -142,6 +151,21 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     init {
         ttsManager.setSpeechRate(settingsRepository.settings.value.ttsSpeechRate)
         refreshExternalStatuses()
+
+        // Pre-warm the expensive parts in the background so the first request is fast:
+        // 1) TCP/TLS to Upstage whenever we (re)gain connectivity,
+        // 2) the multi-GB Gemma engine (native init can take 10-30 s) shortly after launch.
+        viewModelScope.launch {
+            networkMonitor.isOnline.collect { online ->
+                if (online) solarClient.warmUpConnection()
+            }
+        }
+        if (settingsRepository.settings.value.preloadGemmaOnLaunch) {
+            viewModelScope.launch {
+                delay(GEMMA_PRELOAD_DELAY_MS)
+                gemmaRuntime.preloadModelSilently()
+            }
+        }
     }
 
     fun shouldAutoRecordOnLaunch(): Boolean = settings.value.autoRecordOnLaunch
@@ -424,6 +448,27 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         settingsRepository.setSolarModel(model)
     }
 
+    fun setGeminiModel(model: GeminiModel) {
+        settingsRepository.setGeminiModel(model)
+    }
+
+    fun setVisionPipeline(pipeline: VisionPipeline) {
+        settingsRepository.setVisionPipeline(pipeline)
+    }
+
+    fun setOcrPostProcessor(processor: com.onetouch.translator.model.OcrPostProcessor) {
+        settingsRepository.setOcrPostProcessor(processor)
+    }
+
+    fun setPreloadGemmaOnLaunch(enabled: Boolean) {
+        settingsRepository.setPreloadGemmaOnLaunch(enabled)
+        if (enabled) gemmaRuntime.preloadModelSilently()
+    }
+
+    fun clearTranslationCache() {
+        translationCache.clear()
+    }
+
     fun setTranslationMode(mode: TranslationMode) {
         settingsRepository.setTranslationMode(mode)
     }
@@ -529,6 +574,24 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         }
         val primaryEngine = decision?.primaryEngine ?: TranslationEngine.ON_DEVICE
         val allowOnDeviceFallback = decision?.allowOnDeviceFallback ?: false
+
+        // Instant path: phrasebook / previously translated sentence (< 1 ms). An on-device result
+        // is not reused when Solar is available, so cloud quality can replace it.
+        val cached = translationCache.get(cleaned, direction)
+        if (cached != null &&
+            !(primaryEngine == TranslationEngine.SOLAR && cached.engine == TranslationEngine.ON_DEVICE)
+        ) {
+            publishResult(
+                sourceText = cached.sourceText.ifBlank { cleaned },
+                targetText = cached.targetText,
+                direction = direction,
+                engine = cached.engine,
+                solarModelLabel = listOfNotNull(cached.engineLabel, "즉시 응답").joinToString(" · "),
+                isAutoFallback = false,
+                cacheable = false
+            )
+            return
+        }
 
         _uiState.value = TranslatorUiState.Translating(
             engine = primaryEngine,
@@ -652,8 +715,18 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         direction: TranslationDirection,
         engine: TranslationEngine,
         solarModelLabel: String?,
-        isAutoFallback: Boolean
+        isAutoFallback: Boolean,
+        cacheable: Boolean = true
     ) {
+        if (cacheable && engine != TranslationEngine.PHRASEBOOK) {
+            translationCache.put(
+                sourceText = sourceText,
+                targetText = targetText,
+                direction = direction,
+                engine = engine,
+                engineLabel = solarModelLabel
+            )
+        }
         _uiState.value = TranslatorUiState.Result(
             sourceText = sourceText,
             targetText = targetText,
@@ -756,5 +829,6 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
     private companion object {
         const val START_VIBRATION_DURATION_MS = 45L
+        const val GEMMA_PRELOAD_DELAY_MS = 1_500L
     }
 }

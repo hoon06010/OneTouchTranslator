@@ -193,10 +193,25 @@ fun OneTouchTranslatorScreen(
         isVoiceListening = uiState is TranslatorUiState.Listening
     )
 
-    LaunchedEffect(effectiveGeminiKey, settings.krwPer1000Vnd) {
+    LaunchedEffect(
+        effectiveGeminiKey,
+        settings.krwPer1000Vnd,
+        settings.customApiKey,
+        settings.solarModel,
+        settings.geminiModel,
+        settings.visionPipeline,
+        settings.ocrPostProcessor,
+        isOnline
+    ) {
         visionViewModel.syncSettings(
             effectiveGeminiApiKey = effectiveGeminiKey,
-            krwPer1000Vnd = settings.krwPer1000Vnd
+            krwPer1000Vnd = settings.krwPer1000Vnd,
+            effectiveUpstageApiKey = viewModel.effectiveApiKey(),
+            solarModel = settings.solarModel,
+            geminiModel = settings.geminiModel,
+            visionPipeline = settings.visionPipeline,
+            ocrPostProcessor = settings.ocrPostProcessor,
+            isOnline = isOnline
         )
     }
 
@@ -555,6 +570,11 @@ fun OneTouchTranslatorScreen(
                 onUnloadGemmaModel = visionViewModel::unloadGemmaModel,
                 onDeleteGemmaModel = visionViewModel::deleteGemmaModel,
                 onSelectSolarModel = viewModel::setSolarModel,
+                onSelectGeminiModel = viewModel::setGeminiModel,
+                onSelectVisionPipeline = viewModel::setVisionPipeline,
+                onSelectOcrPostProcessor = viewModel::setOcrPostProcessor,
+                onTogglePreloadGemma = viewModel::setPreloadGemmaOnLaunch,
+                onClearTranslationCache = viewModel::clearTranslationCache,
                 onSelectMode = viewModel::setTranslationMode,
                 onToggleAutoRecord = viewModel::setAutoRecordOnLaunch,
                 onToggleAutoPlayTts = viewModel::setAutoPlayTts,
