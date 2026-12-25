@@ -5,8 +5,12 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.onetouch.translator.model.GeminiModel
+import com.onetouch.translator.model.SolarModel
+import com.onetouch.translator.model.VisionPipeline
 import com.onetouch.translator.network.GeminiVisionClient
 import com.onetouch.translator.network.TranslationException
+import com.onetouch.translator.network.UpstageSolarTranslatorClient
 import com.onetouch.translator.vision.GemmaLiteRtEngineManager
 import com.onetouch.translator.vision.GemmaModelFileManager
 import com.onetouch.translator.vision.GemmaModelLoadState
@@ -15,13 +19,22 @@ import com.onetouch.translator.vision.ImageCropMath
 import com.onetouch.translator.vision.MainHomeTab
 import com.onetouch.translator.vision.MenuBillItem
 import com.onetouch.translator.vision.MenuBillSummary
+import com.onetouch.translator.vision.MenuOcrParser
 import com.onetouch.translator.vision.NormalizedRect
+import com.onetouch.translator.vision.OcrMenuRow
+import com.onetouch.translator.vision.OcrTextRecognizer
+import com.onetouch.translator.vision.ParsedMenuItemDto
 import com.onetouch.translator.vision.ProductTranslationSummary
 import com.onetouch.translator.vision.RecoverableDownloadModel
 import com.onetouch.translator.vision.VisionImageProcessor
+import com.onetouch.translator.vision.VietnameseMenuGlossary
 import com.onetouch.translator.vision.VisionOutputParsers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -30,6 +43,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface ProductUiState {
     data object Idle : ProductUiState
@@ -116,8 +130,19 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
         get() = gemmaRuntime.engineManager
 
     private var cachedGeminiKey: String = ""
+    private var cachedUpstageKey: String = ""
+    private var cachedSolarModel: SolarModel = SolarModel.SOLAR_MINI_4_5
+    private var cachedGeminiModel: GeminiModel = GeminiModel.FLASH_2_5
+    private var cachedPipeline: VisionPipeline = VisionPipeline.FAST_OCR
+    private var cachedIsOnline: Boolean = true
+
     private val geminiClient = GeminiVisionClient(
-        apiKeyProvider = { cachedGeminiKey }
+        apiKeyProvider = { cachedGeminiKey },
+        modelProvider = { cachedGeminiModel }
+    )
+    private val solarClient = UpstageSolarTranslatorClient(
+        apiKeyProvider = { cachedUpstageKey },
+        modelProvider = { cachedSolarModel }
     )
 
     private val _activeTab = MutableStateFlow(MainHomeTab.PRODUCT_TRANSLATE)
@@ -149,15 +174,195 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
                 _toastEvents.tryEmit(msg)
             }
         }
+        // Load the bundled OCR model off the main thread so the first photo is instant.
+        viewModelScope.launch(Dispatchers.Default) { OcrTextRecognizer.warmUp() }
     }
 
     fun selectTab(tab: MainHomeTab) {
         _activeTab.value = tab
     }
 
-    fun syncSettings(effectiveGeminiApiKey: String, krwPer1000Vnd: Double) {
+    fun syncSettings(
+        effectiveGeminiApiKey: String,
+        krwPer1000Vnd: Double,
+        effectiveUpstageApiKey: String = cachedUpstageKey,
+        solarModel: SolarModel = cachedSolarModel,
+        geminiModel: GeminiModel = cachedGeminiModel,
+        visionPipeline: VisionPipeline = cachedPipeline,
+        isOnline: Boolean = cachedIsOnline
+    ) {
+        val becameOnline = isOnline && !cachedIsOnline
         cachedGeminiKey = effectiveGeminiApiKey
+        cachedUpstageKey = effectiveUpstageApiKey
+        cachedSolarModel = solarModel
+        cachedGeminiModel = geminiModel
+        cachedPipeline = visionPipeline
+        cachedIsOnline = isOnline
         _menuState.update { it.copy(krwPer1000Vnd = krwPer1000Vnd) }
+        if (isOnline && (becameOnline || effectiveGeminiApiKey.isNotBlank())) {
+            if (effectiveGeminiApiKey.isNotBlank() && visionPipeline == VisionPipeline.VLM_PRECISE) {
+                GeminiVisionClient.warmUpConnection()
+            }
+            solarClient.warmUpConnection()
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Fast pipeline helpers: OCR -> (glossary) -> text LLM (Solar online / Gemma text offline)
+    // -------------------------------------------------------------------------
+
+    private data class LlmReply(val text: String, val engineLabel: String)
+
+    /**
+     * Text-only completion: Upstage Solar when online with a key, otherwise on-device Gemma in
+     * text mode (no vision encoder, no image prefill). Returns `null` when no engine is available.
+     */
+    private suspend fun completeWithTextLlm(
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int
+    ): LlmReply? {
+        if (cachedIsOnline && cachedUpstageKey.isNotBlank()) {
+            try {
+                val text = solarClient.completePlainText(systemPrompt, userPrompt, maxTokens)
+                return LlmReply(text, cachedSolarModel.shortBadge)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Fall through to on-device Gemma.
+            }
+        }
+        val installed = withContext(Dispatchers.IO) { modelFileManager.findInstalledModel() } ?: return null
+        val (text, backend) = engineManager.generateText(
+            modelPath = installed.absolutePath,
+            systemInstruction = systemPrompt,
+            userPrompt = userPrompt,
+            maxOutputTokens = maxTokens
+        )
+        return LlmReply(text, "Gemma 4 · ${backend.badgeLabel}")
+    }
+
+    private suspend fun ocrMenuRowsFromBitmap(bitmap: Bitmap): List<OcrMenuRow> {
+        val ocr = OcrTextRecognizer.recognize(bitmap)
+        return withContext(Dispatchers.Default) { MenuOcrParser.parse(ocr.lines) }
+    }
+
+    /**
+     * Instant first pass: glossary translation + category. Returns DTOs plus the names that
+     * still need an LLM translation.
+     */
+    private fun provisionalMenuItems(rows: List<OcrMenuRow>): Pair<List<ParsedMenuItemDto>, List<String>> {
+        val pending = linkedSetOf<String>()
+        val items = rows.mapIndexed { index, row ->
+            val hit = VietnameseMenuGlossary.lookup(row.originalName)
+            if (hit == null || !hit.complete) pending += row.originalName
+            ParsedMenuItemDto(
+                id = "item_${index + 1}",
+                category = VietnameseMenuGlossary.inferCategory(row.originalName),
+                originalName = row.originalName,
+                translatedName = hit?.korean ?: row.originalName,
+                price = row.price,
+                needsReview = row.needsReview
+            )
+        }
+        return items to pending.toList()
+    }
+
+    /** Translates all unknown names in as few LLM calls as possible (numbered-line batches). */
+    private suspend fun translateMenuNamesBatched(names: List<String>): Pair<Map<String, String>, String?> {
+        if (names.isEmpty()) return emptyMap<String, String>() to null
+        val chunks = names.chunked(MENU_NAME_BATCH_SIZE)
+        val replies = coroutineScope {
+            chunks.map { chunk ->
+                async {
+                    val prompt = chunk.mapIndexed { i, name -> "${i + 1}. $name" }.joinToString("\n")
+                    val reply = completeWithTextLlm(
+                        systemPrompt = MENU_NAMES_SYSTEM_PROMPT,
+                        userPrompt = prompt,
+                        maxTokens = (chunk.size * 28 + 32).coerceAtMost(1024)
+                    )
+                    chunk to reply
+                }
+            }.awaitAll()
+        }
+        val result = mutableMapOf<String, String>()
+        var label: String? = null
+        val lineRegex = Regex("""^\s*(\d+)\s*[.)\]:\-]\s*(.+)$""")
+        for ((chunk, reply) in replies) {
+            reply ?: continue
+            label = reply.engineLabel
+            VisionOutputParsers.sanitizeModelOutput(reply.text).lines().forEach { line ->
+                val m = lineRegex.find(line) ?: return@forEach
+                val idx = m.groupValues[1].toIntOrNull()?.minus(1) ?: return@forEach
+                val translated = m.groupValues[2].trim().trim('"', '*').trim()
+                if (idx in chunk.indices && translated.isNotBlank()) {
+                    result[chunk[idx]] = translated
+                }
+            }
+        }
+        return result to label
+    }
+
+    /**
+     * Shows OCR rows immediately (glossary names), then fills in LLM translations progressively.
+     * Returns the number of newly added items.
+     */
+    private suspend fun publishFastMenuRows(rows: List<OcrMenuRow>): Int {
+        val (provisional, pendingNames) = provisionalMenuItems(rows)
+        val baseBadge = VisionPipeline.FAST_OCR.shortBadge
+        var addedIds: List<String> = emptyList()
+
+        _menuState.update { current ->
+            val merged = VisionOutputParsers.mergeMenuItems(
+                existing = current.items,
+                incoming = provisional,
+                sourceBadge = if (pendingNames.isEmpty()) "$baseBadge · 내장 사전" else baseBadge
+            )
+            addedIds = merged.drop(current.items.size).map { it.id }
+            current.copy(
+                items = merged,
+                isParsing = pendingNames.isNotEmpty(),
+                parsingStatusText = if (pendingNames.isNotEmpty()) {
+                    "메뉴 ${merged.size - current.items.size}개 인식 완료 · 메뉴명 ${pendingNames.size}개 번역 중..."
+                } else {
+                    ""
+                },
+                lastRouteLabel = baseBadge,
+                errorBanner = null
+            )
+        }
+        if (pendingNames.isEmpty()) return addedIds.size
+
+        val (translations, engineLabel) = try {
+            translateMenuNamesBatched(pendingNames)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyMap<String, String>() to null
+        }
+        val badge = if (engineLabel != null) "$baseBadge · $engineLabel" else "$baseBadge · 내장 사전"
+        val idSet = addedIds.toSet()
+        _menuState.update { current ->
+            current.copy(
+                items = current.items.map { item ->
+                    if (item.id !in idSet) return@map item
+                    val translated = translations[item.originalName]
+                    item.copy(
+                        translatedName = translated ?: item.translatedName,
+                        sourceBadge = badge
+                    )
+                },
+                isParsing = false,
+                parsingStatusText = "",
+                lastRouteLabel = badge,
+                errorBanner = if (engineLabel == null && translations.isEmpty()) {
+                    "메뉴와 가격은 읽었지만 번역 엔진(Upstage 키 또는 Gemma 4 모델)이 없어 일부 메뉴명은 원문으로 표시돼요."
+                } else {
+                    null
+                }
+            )
+        }
+        return addedIds.size
     }
 
     fun refreshGemmaModelStatus() {
@@ -249,7 +454,26 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
                 lastProductPreparedPreview = prepared.previewBitmap
                 lastProductPreparedBytes = prepared.jpegBytes
 
-                val installed = modelFileManager.findInstalledModel()
+                if (cachedPipeline == VisionPipeline.FAST_OCR) {
+                    _productState.value = ProductUiState.Analyzing(
+                        croppedPreview = prepared.previewBitmap,
+                        engineLabel = "온디바이스 OCR로 글자 읽는 중"
+                    )
+                    val fastResult = runFastProductPipeline(prepared.previewBitmap)
+                    if (fastResult != null) {
+                        _productState.value = ProductUiState.Result(
+                            croppedPreview = prepared.previewBitmap,
+                            summary = fastResult.first,
+                            sourceUri = current.sourceUri,
+                            bitmapForRecrop = current.bitmap,
+                            engineLabel = fastResult.second
+                        )
+                        return@launch
+                    }
+                    // No readable text (or no text engine) -> fall back to the image VLM below.
+                }
+
+                val installed = withContext(Dispatchers.IO) { modelFileManager.findInstalledModel() }
                 if (installed == null) {
                     _productState.value = ProductUiState.Error(
                         message = "온디바이스 Gemma 4 E4B 모델(.litertlm)이 아직 설치되지 않았습니다. 설정에서 다운로드하거나 기기 파일을 불러와 주세요.",
@@ -296,6 +520,42 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /**
+     * OCR -> text LLM product summary. Returns `null` if OCR found too little text or no text
+     * engine is available, so the caller can fall back to the full VLM path.
+     */
+    private suspend fun runFastProductPipeline(bitmap: Bitmap): Pair<ProductTranslationSummary, String>? {
+        val ocr = try {
+            OcrTextRecognizer.recognize(bitmap)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return null
+        }
+        if (ocr.letterCount < MIN_PRODUCT_OCR_LETTERS) return null
+
+        val current = _productState.value
+        if (current is ProductUiState.Analyzing) {
+            _productState.value = current.copy(engineLabel = "읽은 글자 ${ocr.letterCount}자 번역 중")
+        }
+        val ocrText = ocr.fullText.take(MAX_PRODUCT_OCR_CHARS)
+        val reply = try {
+            completeWithTextLlm(
+                systemPrompt = PRODUCT_FROM_TEXT_SYSTEM_PROMPT,
+                userPrompt = "라벨 OCR 텍스트:\n$ocrText",
+                maxTokens = PRODUCT_FROM_TEXT_MAX_TOKENS
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: return null
+
+        val summary = VisionOutputParsers.parseProductSummaryOrNull(reply.text) ?: return null
+        val withOriginal = if (summary.originalText.isBlank()) summary.copy(originalText = ocrText) else summary
+        return withOriginal to "${VisionPipeline.FAST_OCR.shortBadge} → ${reply.engineLabel}"
+    }
+
     fun retryProductWithCloudFallback(effectiveGeminiApiKey: String) {
         val bytes = lastProductPreparedBytes ?: return
         val preview = lastProductPreparedPreview ?: return
@@ -311,7 +571,7 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
         visionTaskJob = viewModelScope.launch {
             _productState.value = ProductUiState.Analyzing(
                 croppedPreview = preview,
-                engineLabel = "Gemini 2.5 Flash 클라우드 임시 번역"
+                engineLabel = "${cachedGeminiModel.shortBadge} 클라우드 임시 번역"
             )
             try {
                 val summary = geminiClient.analyzeProductImageCloudFallback(bytes)
@@ -320,7 +580,7 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
                     summary = summary,
                     sourceUri = sourceUri,
                     bitmapForRecrop = lastProductSourceBitmap,
-                    engineLabel = "Gemini 2.5 Flash (임시 온라인)"
+                    engineLabel = "${cachedGeminiModel.shortBadge} (임시 온라인)"
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -365,7 +625,74 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         if (uris.isEmpty()) return
         cachedGeminiKey = effectiveGeminiApiKey
+        cachedIsOnline = isOnline
         visionTaskJob?.cancel()
+
+        // Fast pipeline: whole pages, no cropping, OCR in parallel -> deterministic price parsing
+        // -> glossary -> one batched text-LLM call. Falls back to the original flow if nothing parses.
+        if (cachedPipeline == VisionPipeline.FAST_OCR && !forceOfflineCrop) {
+            visionTaskJob = viewModelScope.launch {
+                _menuState.update {
+                    it.copy(
+                        isParsing = true,
+                        parsingStatusText = "메뉴판 ${uris.size}장 온디바이스 OCR 판독 중...",
+                        errorBanner = null
+                    )
+                }
+                val rows = try {
+                    coroutineScope {
+                        uris.map { uri ->
+                            async {
+                                val bitmap = VisionImageProcessor.loadUprightBitmap(
+                                    appContext,
+                                    uri,
+                                    decodeMaxLongEdge = FAST_MENU_DECODE_LONG_EDGE
+                                )
+                                try {
+                                    ocrMenuRowsFromBitmap(bitmap)
+                                } finally {
+                                    bitmap.recycle()
+                                }
+                            }
+                        }.awaitAll().flatten()
+                    }
+                } catch (e: CancellationException) {
+                    _menuState.update { it.copy(isParsing = false, parsingStatusText = "") }
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+
+                if (rows.isEmpty()) {
+                    _menuState.update { it.copy(isParsing = false, parsingStatusText = "") }
+                    _toastEvents.tryEmit("OCR로 메뉴·가격을 찾지 못해 정밀 분석으로 전환합니다.")
+                    runLegacyMenuFlow(uris, isOnline, effectiveGeminiApiKey, forceOfflineCrop = false)
+                    return@launch
+                }
+
+                try {
+                    val added = publishFastMenuRows(rows)
+                    _toastEvents.tryEmit(
+                        if (added > 0) "메뉴 ${added}개 항목을 추가했습니다." else "중복 항목을 제외했습니다."
+                    )
+                } catch (e: CancellationException) {
+                    _menuState.update { it.copy(isParsing = false, parsingStatusText = "") }
+                    throw e
+                }
+            }
+            return
+        }
+
+        runLegacyMenuFlow(uris, isOnline, effectiveGeminiApiKey, forceOfflineCrop)
+    }
+
+    /** Original (precise) flow: Gemini Vision online, or crop + on-device Gemma VLM offline. */
+    private fun runLegacyMenuFlow(
+        uris: List<Uri>,
+        isOnline: Boolean,
+        effectiveGeminiApiKey: String,
+        forceOfflineCrop: Boolean
+    ) {
 
         // Explicit offline state -> required Toast + crop flow for 3~5 items on Gemma 4 E4B.
         if (forceOfflineCrop || !isOnline) {
@@ -399,18 +726,23 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
             _menuState.update {
                 it.copy(
                     isParsing = true,
-                    parsingStatusText = "메뉴판 ${uris.size}장 최적화(1536px · JPEG 80%) 및 Gemini 2.5 Flash 분석 중...",
+                    parsingStatusText = "메뉴판 ${uris.size}장 최적화(1536px · JPEG 80%) 및 ${cachedGeminiModel.shortBadge} 분석 중...",
                     errorBanner = null
                 )
             }
             try {
-                val compressedJpegs = uris.map { uri ->
-                    VisionImageProcessor.prepareMenuPageForOnlineGemini(
-                        context = appContext,
-                        uri = uri,
-                        maxLongEdge = ImageCropMath.ONLINE_MENU_MAX_LONG_EDGE,
-                        jpegQuality = ImageCropMath.ONLINE_MENU_JPEG_QUALITY
-                    ).jpegBytes
+                // Prepare all pages in parallel (decode + resize + JPEG) instead of one by one.
+                val compressedJpegs = coroutineScope {
+                    uris.map { uri ->
+                        async {
+                            VisionImageProcessor.prepareMenuPageForOnlineGemini(
+                                context = appContext,
+                                uri = uri,
+                                maxLongEdge = ImageCropMath.ONLINE_MENU_MAX_LONG_EDGE,
+                                jpegQuality = ImageCropMath.ONLINE_MENU_JPEG_QUALITY
+                            ).jpegBytes
+                        }
+                    }.awaitAll()
                 }
 
                 val response = geminiClient.parseMenuImages(compressedJpegs)
@@ -429,7 +761,7 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
                     val merged = VisionOutputParsers.mergeMenuItems(
                         existing = current.items,
                         incoming = response.items,
-                        sourceBadge = "Gemini 2.5 Flash"
+                        sourceBadge = cachedGeminiModel.shortBadge
                     )
                     val addedCount = merged.size - current.items.size
                     _toastEvents.tryEmit(
@@ -440,7 +772,7 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
                         currency = response.currency.ifBlank { current.currency },
                         isParsing = false,
                         parsingStatusText = "",
-                        lastRouteLabel = "Gemini 2.5 Flash",
+                        lastRouteLabel = cachedGeminiModel.shortBadge,
                         errorBanner = null
                     )
                 }
@@ -496,6 +828,48 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
 
     fun confirmMenuSectionCrop(cropRect: NormalizedRect) {
         val sourceBitmap = _menuState.value.pendingCropBitmap ?: return
+
+        if (cachedPipeline == VisionPipeline.FAST_OCR) {
+            _menuState.update {
+                it.copy(
+                    pendingCropBitmap = null,
+                    pendingCropSourceUri = null,
+                    isParsing = true,
+                    parsingStatusText = "크롭 영역 온디바이스 OCR 판독 중...",
+                    errorBanner = null
+                )
+            }
+            visionTaskJob?.cancel()
+            visionTaskJob = viewModelScope.launch {
+                val rows = try {
+                    val bounds = ImageCropMath.mapNormalizedToPixels(cropRect, sourceBitmap.width, sourceBitmap.height)
+                    val cropped = withContext(Dispatchers.Default) {
+                        Bitmap.createBitmap(sourceBitmap, bounds.left, bounds.top, bounds.width, bounds.height)
+                    }
+                    ocrMenuRowsFromBitmap(cropped)
+                } catch (e: CancellationException) {
+                    _menuState.update { it.copy(isParsing = false, parsingStatusText = "") }
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                if (rows.isNotEmpty()) {
+                    val added = publishFastMenuRows(rows)
+                    _toastEvents.tryEmit(
+                        if (added > 0) "${added}개 항목 누적 완료! '+ 메뉴 더 찍기'로 계속 추가할 수 있습니다."
+                        else "중복 항목을 제외했습니다."
+                    )
+                } else {
+                    _menuState.update { it.copy(isParsing = false, parsingStatusText = "") }
+                    runVlmMenuSectionCrop(sourceBitmap, cropRect)
+                }
+            }
+            return
+        }
+        runVlmMenuSectionCrop(sourceBitmap, cropRect)
+    }
+
+    private fun runVlmMenuSectionCrop(sourceBitmap: Bitmap, cropRect: NormalizedRect) {
         val installed = modelFileManager.findInstalledModel()
         if (installed == null) {
             _menuState.update {
@@ -664,5 +1038,25 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         visionTaskJob?.cancel()
         super.onCleared()
+    }
+
+    private companion object {
+        const val MIN_PRODUCT_OCR_LETTERS = 6
+        const val MAX_PRODUCT_OCR_CHARS = 1500
+        const val PRODUCT_FROM_TEXT_MAX_TOKENS = 320
+        const val MENU_NAME_BATCH_SIZE = 30
+        const val FAST_MENU_DECODE_LONG_EDGE = 2048
+
+        val PRODUCT_FROM_TEXT_SYSTEM_PROMPT = """
+            너는 베트남 여행자를 돕는 상품 라벨 번역기야. 입력은 상품 포장에서 OCR로 읽은 베트남어/영어 텍스트야(오타가 있을 수 있음).
+            텍스트에 근거한 정보만 사용하고 추측하지 마.
+            아래 3개 키를 가진 JSON 객체 하나만 한국어로 출력해:
+            {"product_name_and_type":"상품명 및 종류","key_features":"핵심 특징·맛·용도 1~2줄","precautions":"알레르기 성분·고수(rau mùi/ngò)·땅콩·갑각류·매운맛·사용법 등. 없으면 '특이 주의 성분 표기 없음 (원문 재확인 권장)'"}
+        """.trimIndent()
+
+        val MENU_NAMES_SYSTEM_PROMPT = """
+            너는 베트남 식당 메뉴 번역기야. 번호가 붙은 베트남어 메뉴명을 한국인 여행객이 바로 이해하는 짧고 자연스러운 한국어 메뉴명으로 번역해.
+            입력과 같은 번호를 유지해 '번호. 한국어 메뉴명' 형식으로 한 줄씩만 출력하고, 다른 설명은 쓰지 마.
+        """.trimIndent()
     }
 }

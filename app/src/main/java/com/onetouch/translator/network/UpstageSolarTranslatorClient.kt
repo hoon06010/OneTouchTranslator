@@ -14,6 +14,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -72,20 +73,150 @@ class UpstageSolarTranslatorClient(
             )
         }
 
-        val payloadJson = buildChatRequestPayload(
+        // Fast path: plain-text output with only the translated sentence (no JSON echo of the
+        // source, no strict-schema constrained decoding) -> roughly half the generated tokens.
+        val payloadJson = buildFastChatRequestPayload(
             inputText = cleaned,
             direction = direction,
             model = modelProvider()
         )
-        val request = Request.Builder()
-            .url(UPSTAGE_CHAT_ENDPOINT)
-            .addHeader("Authorization", "Bearer $apiKey")
-            .addHeader("Content-Type", "application/json; charset=utf-8")
-            .post(payloadJson.toRequestBody(JSON_MEDIA_TYPE))
-            .build()
+        val responseText = executeCall(httpClient.newCall(buildPostRequest(payloadJson, apiKey)))
+        parseFastTranslationResponse(responseText, cleaned, direction)
+    }
 
-        val responseText = executeCall(httpClient.newCall(request))
-        parseTranslationResponse(responseText)
+    /**
+     * Generic low-latency plain-text completion (used by the OCR -> text LLM vision pipeline).
+     */
+    suspend fun completePlainText(
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int
+    ): String = withContext(Dispatchers.IO) {
+        val apiKey = requireApiKey()
+        val request = SolarPlainChatRequest(
+            model = modelProvider().modelId,
+            messages = listOf(
+                SolarMessage(role = "system", content = systemPrompt),
+                SolarMessage(role = "user", content = userPrompt)
+            ),
+            temperature = 0.1,
+            reasoningEffort = "none",
+            maxTokens = maxTokens
+        )
+        val responseText = executeCall(
+            httpClient.newCall(buildPostRequest(json.encodeToString(request), apiKey))
+        )
+        extractChoiceContent(responseText)
+    }
+
+    /**
+     * Pre-opens the TCP + TLS connection to Upstage so the first real request skips the
+     * handshake (~150-600 ms on mobile networks). Fire-and-forget; errors are ignored.
+     */
+    fun warmUpConnection() {
+        if (apiKeyProvider().isBlank()) return
+        val request = Request.Builder().url(UPSTAGE_WARMUP_URL).head().build()
+        httpClient.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = Unit
+            override fun onResponse(call: Call, response: Response) {
+                response.close()
+            }
+        })
+    }
+
+    private fun buildPostRequest(payloadJson: String, apiKey: String): Request = Request.Builder()
+        .url(UPSTAGE_CHAT_ENDPOINT)
+        .addHeader("Authorization", "Bearer $apiKey")
+        .addHeader("Content-Type", "application/json; charset=utf-8")
+        .post(payloadJson.toRequestBody(JSON_MEDIA_TYPE))
+        .build()
+
+    internal fun buildFastChatRequestPayload(
+        inputText: String,
+        direction: TranslationDirection,
+        model: SolarModel = modelProvider()
+    ): String {
+        val request = SolarPlainChatRequest(
+            model = model.modelId,
+            messages = listOf(
+                SolarMessage(role = "system", content = fastSystemPromptFor(direction)),
+                SolarMessage(role = "user", content = inputText)
+            ),
+            temperature = 0.2,
+            reasoningEffort = "none",
+            maxTokens = (inputText.length * 3 + 64).coerceIn(64, 512)
+        )
+        return json.encodeToString(request)
+    }
+
+    /**
+     * Parses the fast plain-text reply. Accepts a legacy `{"ko","vi"}` JSON reply as well.
+     */
+    internal fun parseFastTranslationResponse(
+        rawBody: String,
+        sourceText: String,
+        direction: TranslationDirection
+    ): TranslationResult {
+        val content = extractChoiceContent(rawBody)
+        val cleaned = stripCodeFences(content)
+        if (cleaned.startsWith("{")) {
+            val legacy = runCatching { json.decodeFromString<TranslationResult>(cleaned) }.getOrNull()
+            if (legacy != null && (legacy.ko.isNotBlank() || legacy.vi.isNotBlank())) {
+                return TranslationResult(ko = legacy.ko.trim(), vi = legacy.vi.trim())
+            }
+        }
+        val target = cleaned
+            .replace(
+                Regex("^(?:베트남어\\s*번역|한국어\\s*번역|베트남어|한국어|번역|vietnamese|korean|translation)\\s*[:：-]\\s*", RegexOption.IGNORE_CASE),
+                ""
+            )
+            .trim()
+            .removeSurrounding("\"")
+            .removeSurrounding("“", "”")
+            .trim()
+        if (target.isBlank()) {
+            throw TranslationException(
+                message = "번역 결과가 비어 있습니다. '재전송'을 눌러 다시 시도해 주세요.",
+                kind = TranslationErrorKind.EMPTY_TRANSCRIPTION
+            )
+        }
+        return when (direction) {
+            TranslationDirection.KO_TO_VI -> TranslationResult(ko = sourceText, vi = target)
+            TranslationDirection.VI_TO_KO -> TranslationResult(ko = target, vi = sourceText)
+        }
+    }
+
+    private fun extractChoiceContent(rawBody: String): String {
+        val chatResponse = try {
+            json.decodeFromString<SolarChatResponse>(rawBody)
+        } catch (e: Exception) {
+            throw TranslationException(
+                message = "Upstage Solar 응답 형식을 해석하지 못했습니다. '재전송'을 눌러 주세요.",
+                kind = TranslationErrorKind.PARSE_ERROR,
+                cause = e
+            )
+        }
+        val firstChoice = chatResponse.choices?.firstOrNull()
+            ?: throw TranslationException(
+                message = "Upstage Solar 번역 결과를 받지 못했습니다. '재전송'을 눌러 다시 시도해 주세요.",
+                kind = TranslationErrorKind.EMPTY_TRANSCRIPTION
+            )
+        return firstChoice.message?.content
+            ?.takeIf { it.isNotBlank() }
+            ?.trim()
+            ?: throw TranslationException(
+                message = "번역 결과가 비어 있습니다. '재전송'을 눌러 다시 시도해 주세요.",
+                kind = TranslationErrorKind.EMPTY_TRANSCRIPTION
+            )
+    }
+
+    private fun fastSystemPromptFor(direction: TranslationDirection): String = when (direction) {
+        TranslationDirection.KO_TO_VI ->
+            "너는 베트남 여행 통역사야. 사용자가 보낸 한국어를 현지인이 바로 이해하는 자연스러운 베트남어 구어체로 번역해. " +
+                "설명·따옴표·원문 없이 베트남어 번역문만 출력해."
+        TranslationDirection.VI_TO_KO ->
+            "너는 베트남 여행 통역사야. 사용자가 보낸 베트남어를 한국인 여행객이 즉시 이해하는 자연스러운 한국어로 번역해. " +
+                "설명·따옴표·원문 없이 한국어 번역문만 출력해."
     }
 
     internal fun buildChatRequestPayload(
@@ -313,6 +444,15 @@ class UpstageSolarTranslatorClient(
     )
 
     @Serializable
+    private data class SolarPlainChatRequest(
+        @SerialName("model") val model: String,
+        @SerialName("messages") val messages: List<SolarMessage>,
+        @SerialName("temperature") val temperature: Double,
+        @SerialName("reasoning_effort") val reasoningEffort: String,
+        @SerialName("max_tokens") val maxTokens: Int
+    )
+
+    @Serializable
     private data class SolarMessage(
         @SerialName("role") val role: String,
         @SerialName("content") val content: String? = null,
@@ -365,16 +505,23 @@ class UpstageSolarTranslatorClient(
 
     companion object {
         internal const val UPSTAGE_CHAT_ENDPOINT = "https://api.upstage.ai/v1/chat/completions"
+        private const val UPSTAGE_WARMUP_URL = "https://api.upstage.ai/"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         internal const val CONNECT_TIMEOUT_SEC = 10L
         internal const val READ_TIMEOUT_SEC = 25L
         internal const val WRITE_TIMEOUT_SEC = 20L
 
-        internal fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
-            .readTimeout(READ_TIMEOUT_SEC, TimeUnit.SECONDS)
-            .writeTimeout(WRITE_TIMEOUT_SEC, TimeUnit.SECONDS)
-            .build()
+        /** Process-wide client so every screen reuses one warm connection pool (HTTP/2 + TLS session). */
+        private val sharedClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
+                .readTimeout(READ_TIMEOUT_SEC, TimeUnit.SECONDS)
+                .writeTimeout(WRITE_TIMEOUT_SEC, TimeUnit.SECONDS)
+                .connectionPool(ConnectionPool(4, 5, TimeUnit.MINUTES))
+                .build()
+        }
+
+        internal fun defaultHttpClient(): OkHttpClient = sharedClient
     }
 }

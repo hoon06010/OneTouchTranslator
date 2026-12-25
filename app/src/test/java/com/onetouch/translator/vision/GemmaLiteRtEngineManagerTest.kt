@@ -305,7 +305,7 @@ class GemmaLiteRtEngineManagerTest {
     }
 
     @Test
-    fun translateText_parsesStructuredJsonAndFallsBackToPlainTextOnUnconstrainedRetry() = runTest {
+    fun translateText_usesSinglePlainTextPassWithoutJsonSchema() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val createdEngines = mutableListOf<FakeEngine>()
 
@@ -313,13 +313,11 @@ class GemmaLiteRtEngineManagerTest {
             cacheDirProvider = { tempFolder.root.absolutePath },
             onStateChanged = {},
             engineFactory = { spec ->
-                FakeEngine(spec) { convIndex, _, schema ->
+                FakeEngine(spec) { convIndex, convSpec, schema ->
+                    check(schema == null) { "Fast text path must not use constrained JSON decoding" }
+                    check(!convSpec.enableResponseFormat)
                     when (convIndex) {
-                        0 -> """{"ko":"고수는 빼 주세요.","vi":"Không bỏ rau mùi nhé."}"""
-                        1 -> {
-                            checkNotNull(schema)
-                            throw IllegalArgumentException("Constrained decoding failed")
-                        }
+                        0 -> "Không bỏ rau mùi nhé."
                         else -> "한국어: 얼마예요?"
                     }
                 }.also { createdEngines += it }
@@ -345,6 +343,30 @@ class GemmaLiteRtEngineManagerTest {
         assertEquals("얼마예요?", viToKo.ko)
         assertEquals("Bao nhiêu tiền?", viToKo.vi)
         assertEquals(1, createdEngines.size)
-        assertEquals(3, createdEngines.single().conversations.size)
+        // Exactly one inference per translation (no constrained -> unconstrained retry).
+        assertEquals(2, createdEngines.single().conversations.size)
+    }
+
+    @Test
+    fun backendHint_skipsKnownFailingGpuAttemptsOnNextLaunch() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val attempts = mutableListOf<GemmaActiveBackend>()
+        val factory = LiteRtEngineFactory { spec ->
+            attempts += spec.backend
+            if (spec.backend != GemmaActiveBackend.CPU_FALLBACK) error("GPU unavailable")
+            FakeEngine(spec) { _, _, _ -> "ok" }
+        }
+
+        val first = GemmaLiteRtEngineManager(tempFolder.root.absolutePath.let { p -> { p } }, {}, factory, dispatcher)
+        assertEquals(GemmaActiveBackend.CPU_FALLBACK, first.ensureLoaded("/models/m.litertlm"))
+        assertEquals(
+            listOf(GemmaActiveBackend.GPU, GemmaActiveBackend.HYBRID_GPU_VISION, GemmaActiveBackend.CPU_FALLBACK),
+            attempts.toList()
+        )
+
+        attempts.clear()
+        val second = GemmaLiteRtEngineManager(tempFolder.root.absolutePath.let { p -> { p } }, {}, factory, dispatcher)
+        assertEquals(GemmaActiveBackend.CPU_FALLBACK, second.ensureLoaded("/models/m.litertlm"))
+        assertEquals(listOf(GemmaActiveBackend.CPU_FALLBACK), attempts.toList())
     }
 }

@@ -126,6 +126,10 @@ dependencies {
     // Unified on-device VLM & KO<->VI translator (LiteRT-LM for Gemma 4 E4B)
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
 
+    // Fast path: bundled on-device Latin OCR (Vietnamese diacritics) -> text-only LLM translation.
+    // Replaces ~1,100-token image prefill + vision encoder with a ~100 ms OCR pass.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+
     // CameraX & EXIF orientation handling
     implementation("androidx.camera:camera-core:1.4.1")
     implementation("androidx.camera:camera-camera2:1.4.1")
