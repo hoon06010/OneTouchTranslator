@@ -1,10 +1,19 @@
 package com.onetouch.translator.ui
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.onetouch.translator.cash.ChangeCalculationResult
+import com.onetouch.translator.cash.PaymentGoal
+import com.onetouch.translator.cash.PaymentRecommendation
+import com.onetouch.translator.cash.VndChangeCalculator
+import com.onetouch.translator.cash.VndDenomination
+import com.onetouch.translator.cash.VndWallet
+import com.onetouch.translator.data.SharedPreferencesStorage
+import com.onetouch.translator.data.WalletRepository
 import com.onetouch.translator.model.GeminiModel
 import com.onetouch.translator.model.OcrPostProcessor
 import com.onetouch.translator.model.SolarModel
@@ -115,16 +124,33 @@ data class MenuCalculatorUiState(
     }
 }
 
+data class ChangeCalculatorUiState(
+    val wallet: VndWallet = VndWallet.EMPTY,
+    val goal: PaymentGoal = PaymentGoal.CLEANEST,
+    val amountInput: String = "",
+    val parsedAmountVnd: Long = 0L,
+    val krwPer1000Vnd: Double = 55.0,
+    val canUndo: Boolean = false,
+    val lastAppliedNotice: String? = null,
+    val result: ChangeCalculationResult = ChangeCalculationResult.EmptyAmount
+)
+
 /**
  * MVVM coordinator for:
- * - Main home mode tabs (`상품 번역` / `메뉴 계산서` / `음성 통역`)
+ * - Main home mode tabs (`상품 번역` / `메뉴 계산서` / `번역` / `잔돈 계산`)
  * - Local `Gemma 4 E4B` (`LiteRT-LM`) model discovery, download, import, GPU->CPU initialization
  * - Mode 1: Product Quick Translation (crop -> 1024px -> on-device Gemma 4 E4B)
  * - Mode 2: Menu Auto-Calculator (online Gemini 2.5 Flash JSON / offline toast + crop + cumulative Gemma 4)
+ * - Mode 4: VND Wallet & Optimal Change/Payment Calculator
  */
 class VisionViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
     private val gemmaRuntime = GemmaRuntimeRepository.getInstance(appContext)
+    private val walletRepository = WalletRepository(
+        SharedPreferencesStorage(
+            appContext.getSharedPreferences(WalletRepository.PREFS_NAME, Context.MODE_PRIVATE)
+        )
+    )
     private val modelFileManager: GemmaModelFileManager
         get() = gemmaRuntime.modelFileManager
     private val engineManager: GemmaLiteRtEngineManager
@@ -159,6 +185,15 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _menuState = MutableStateFlow(MenuCalculatorUiState())
     val menuState: StateFlow<MenuCalculatorUiState> = _menuState.asStateFlow()
+
+    private val _changeState = MutableStateFlow(
+        ChangeCalculatorUiState(
+            wallet = walletRepository.wallet.value,
+            goal = walletRepository.selectedGoal.value,
+            canUndo = walletRepository.canUndo.value
+        )
+    )
+    val changeState: StateFlow<ChangeCalculatorUiState> = _changeState.asStateFlow()
 
     private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 6)
     val toastEvents: SharedFlow<String> = _toastEvents.asSharedFlow()
@@ -203,6 +238,7 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
         cachedOcrPostProcessor = ocrPostProcessor
         cachedIsOnline = isOnline
         _menuState.update { it.copy(krwPer1000Vnd = krwPer1000Vnd) }
+        _changeState.update { it.copy(krwPer1000Vnd = krwPer1000Vnd) }
         if (isOnline && (becameOnline || effectiveGeminiApiKey.isNotBlank())) {
             if (effectiveGeminiApiKey.isNotBlank() &&
                 (visionPipeline == VisionPipeline.VLM_PRECISE || ocrPostProcessor == OcrPostProcessor.GEMINI)
@@ -1058,6 +1094,119 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
     fun dismissMenuError() {
         _menuState.update { it.copy(errorBanner = null) }
     }
+
+    // -------------------------------------------------------------------------
+    // Mode 4: VND Wallet & Optimal Change/Payment Calculator
+    // -------------------------------------------------------------------------
+
+    fun setWalletBillCount(denom: VndDenomination, count: Int) {
+        walletRepository.setBillCount(denom, count)
+        syncChangeState(lastAppliedNotice = null)
+    }
+
+    fun adjustWalletBillCount(denom: VndDenomination, delta: Int) {
+        walletRepository.adjustBillCount(denom, delta)
+        syncChangeState(lastAppliedNotice = null)
+    }
+
+    fun setPaymentGoal(goal: PaymentGoal) {
+        walletRepository.setSelectedGoal(goal)
+        syncChangeState(goal = goal, lastAppliedNotice = _changeState.value.lastAppliedNotice)
+    }
+
+    fun setPaymentAmountInput(rawInput: String) {
+        // Keep raw digits in state so OutlinedTextField cursor never jumps;
+        // support pasting formatted strings like "35k" or "120.000".
+        val hasShorthandOrFormat = rawInput.any { it == 'k' || it == 'K' || it == ',' || it == '.' || it == ' ' || it == '₫' || it == 'đ' }
+        val normalizedInput = if (hasShorthandOrFormat) {
+            val parsed = VndChangeCalculator.parseAmountInput(rawInput)
+            if (parsed > 0L) parsed.toString() else ""
+        } else {
+            rawInput.filter { it.isDigit() }.take(9)
+        }
+        syncChangeState(amountInput = normalizedInput, lastAppliedNotice = null)
+    }
+
+    fun appendPaymentZeros() {
+        val current = _changeState.value.parsedAmountVnd
+        if (current <= 0L) return
+        val next = (current * 1000L).coerceAtMost(VndChangeCalculator.MAX_SUPPORTED_AMOUNT_VND)
+        syncChangeState(amountInput = next.toString(), lastAppliedNotice = null)
+    }
+
+    fun addQuickPaymentAmount(deltaVnd: Long) {
+        val current = _changeState.value.parsedAmountVnd
+        val next = (current + deltaVnd).coerceIn(0L, VndChangeCalculator.MAX_SUPPORTED_AMOUNT_VND)
+        syncChangeState(amountInput = if (next > 0L) next.toString() else "", lastAppliedNotice = null)
+    }
+
+    fun clearPaymentAmount() {
+        syncChangeState(amountInput = "", lastAppliedNotice = null)
+    }
+
+    fun applyRecommendedPayment(recommendation: PaymentRecommendation) {
+        walletRepository.applyPayment(recommendation)
+        val notice = if (recommendation.isExactPayment) {
+            "지갑에서 ${formatVndForToast(recommendation.paidAmountVnd)}동을 차감했어요."
+        } else {
+            "결제 반영 완료 · 거스름돈 ${formatVndForToast(recommendation.changeAmountVnd)}동을 지갑에 더했어요."
+        }
+        syncChangeState(
+            amountInput = "",
+            lastAppliedNotice = notice
+        )
+        _toastEvents.tryEmit(notice)
+    }
+
+    fun undoWalletChange() {
+        if (walletRepository.undoLastPayment()) {
+            syncChangeState(lastAppliedNotice = null)
+            _toastEvents.tryEmit("직전 지갑 상태로 되돌렸어요.")
+        }
+    }
+
+    fun clearWallet() {
+        val wasEmpty = walletRepository.wallet.value.isEmpty
+        walletRepository.clearWallet()
+        syncChangeState(lastAppliedNotice = if (wasEmpty) null else "지갑을 비웠어요.")
+    }
+
+    fun openChangeCalculatorWithAmount(amountVnd: Long) {
+        val sanitized = amountVnd.coerceIn(0L, VndChangeCalculator.MAX_SUPPORTED_AMOUNT_VND)
+        syncChangeState(
+            amountInput = if (sanitized > 0L) sanitized.toString() else "",
+            lastAppliedNotice = null
+        )
+        _activeTab.value = MainHomeTab.CHANGE_CALCULATOR
+    }
+
+    private fun syncChangeState(
+        goal: PaymentGoal = walletRepository.selectedGoal.value,
+        amountInput: String = _changeState.value.amountInput,
+        lastAppliedNotice: String? = _changeState.value.lastAppliedNotice
+    ) {
+        val wallet = walletRepository.wallet.value
+        val parsedAmount = VndChangeCalculator.parseAmountInput(amountInput)
+        val result = VndChangeCalculator.calculate(
+            wallet = wallet,
+            amountToPayVnd = parsedAmount,
+            goal = goal
+        )
+        _changeState.update { current ->
+            current.copy(
+                wallet = wallet,
+                goal = goal,
+                amountInput = amountInput,
+                parsedAmountVnd = parsedAmount,
+                canUndo = walletRepository.canUndo.value,
+                lastAppliedNotice = lastAppliedNotice,
+                result = result
+            )
+        }
+    }
+
+    private fun formatVndForToast(value: Long): String =
+        java.text.NumberFormat.getNumberInstance(java.util.Locale.US).format(value)
 
     override fun onCleared() {
         visionTaskJob?.cancel()

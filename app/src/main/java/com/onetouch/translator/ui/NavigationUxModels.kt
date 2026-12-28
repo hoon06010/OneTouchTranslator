@@ -105,6 +105,11 @@ internal fun resolveTopEngineBadge(
             )
         }
     }
+
+    MainHomeTab.CHANGE_CALCULATOR -> EngineStatusBadge(
+        label = "VND 지갑 · 오프라인 잔돈 계산",
+        tone = TdsBadgeTone.SUCCESS
+    )
 }
 
 internal fun resolveGemmaStatusBadge(state: GemmaModelLoadState): EngineStatusBadge = when (state) {

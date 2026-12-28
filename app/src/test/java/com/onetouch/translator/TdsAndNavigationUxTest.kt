@@ -100,7 +100,7 @@ class TdsAndNavigationUxTest {
     @Test
     fun mainHomeTabs_exposeShortKoreanLabelsInOrder() {
         assertEquals(
-            listOf("상품 번역", "메뉴 계산서", "번역"),
+            listOf("상품 번역", "메뉴 계산서", "번역", "잔돈 계산"),
             MainHomeTab.entries.map { it.title }
         )
     }
@@ -240,6 +240,18 @@ class TdsAndNavigationUxTest {
         )
         assertTrue(voiceOfflineReadyBadge.label.contains("Gemma 4"))
         assertEquals(TdsBadgeTone.SUCCESS, voiceOfflineReadyBadge.tone)
+
+        val changeCalculatorBadge = resolveTopEngineBadge(
+            activeTab = MainHomeTab.CHANGE_CALCULATOR,
+            isOnline = false,
+            gemmaState = GemmaModelLoadState.NotInstalled,
+            hasGeminiApiKey = false,
+            mode = TranslationMode.OFFLINE_ON_DEVICE,
+            solarModel = SolarModel.SOLAR_PRO_4,
+            hasUpstageApiKey = false
+        )
+        assertTrue(changeCalculatorBadge.label.contains("VND 지갑"))
+        assertEquals(TdsBadgeTone.SUCCESS, changeCalculatorBadge.tone)
     }
 
     @Test
