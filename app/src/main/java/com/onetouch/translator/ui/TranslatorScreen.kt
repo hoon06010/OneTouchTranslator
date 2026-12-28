@@ -144,6 +144,7 @@ fun OneTouchTranslatorScreen(
     val recoverableGemmaModel by visionViewModel.recoverableDownloadModel.collectAsStateWithLifecycle()
     val productState by visionViewModel.productState.collectAsStateWithLifecycle()
     val menuState by visionViewModel.menuState.collectAsStateWithLifecycle()
+    val changeState by visionViewModel.changeState.collectAsStateWithLifecycle()
 
     val hapticFeedback = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -292,6 +293,7 @@ fun OneTouchTranslatorScreen(
                 MainHomeTab.PRODUCT_TRANSLATE -> ProductBoxVector
                 MainHomeTab.MENU_CALCULATOR -> ReceiptVector
                 MainHomeTab.VOICE_TRANSLATOR -> MicVector
+                MainHomeTab.CHANGE_CALCULATOR -> WalletVector
             }
             val badge = if (tab == MainHomeTab.MENU_CALCULATOR) menuBadge else null
             TdsFloatingTabItem(
@@ -382,7 +384,27 @@ fun OneTouchTranslatorScreen(
                                 onClearAll = visionViewModel::clearAllMenuItems,
                                 onSetSplitCount = visionViewModel::setSplitCount,
                                 onDismissError = visionViewModel::dismissMenuError,
-                                onOpenSettings = { openSheet(ActiveSheet.SETTINGS) }
+                                onOpenSettings = { openSheet(ActiveSheet.SETTINGS) },
+                                onOpenChangeCalculator = { amountVnd ->
+                                    viewModel.cancelListeningToIdle()
+                                    visionViewModel.openChangeCalculatorWithAmount(amountVnd)
+                                }
+                            )
+                        }
+
+                        MainHomeTab.CHANGE_CALCULATOR -> {
+                            ChangeCalculatorContent(
+                                state = changeState,
+                                onAmountInputChange = visionViewModel::setPaymentAmountInput,
+                                onAppendZeros = visionViewModel::appendPaymentZeros,
+                                onAddQuickAmount = visionViewModel::addQuickPaymentAmount,
+                                onClearAmount = visionViewModel::clearPaymentAmount,
+                                onSelectGoal = visionViewModel::setPaymentGoal,
+                                onApplyRecommendation = visionViewModel::applyRecommendedPayment,
+                                onUndoWallet = visionViewModel::undoWalletChange,
+                                onSetBillCount = visionViewModel::setWalletBillCount,
+                                onAdjustBillCount = visionViewModel::adjustWalletBillCount,
+                                onClearWallet = visionViewModel::clearWallet
                             )
                         }
 

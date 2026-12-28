@@ -111,7 +111,8 @@ internal fun MenuCalculatorContent(
     onClearAll: () -> Unit,
     onSetSplitCount: (Int) -> Unit,
     onDismissError: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenChangeCalculator: (Long) -> Unit
 ) {
     var editingItem by remember { mutableStateOf<MenuBillItem?>(null) }
     var showBillSheet by remember { mutableStateOf(false) }
@@ -460,6 +461,10 @@ internal fun MenuCalculatorContent(
                 showBillSheet = false
                 onSendToTranslator(draft)
             },
+            onOpenChangeCalculator = { amountVnd ->
+                showBillSheet = false
+                onOpenChangeCalculator(amountVnd)
+            },
             onDismiss = { showBillSheet = false }
         )
     }
@@ -781,6 +786,7 @@ private fun OrderBillBottomSheet(
     onResetQuantities: () -> Unit,
     onSpeakOrder: (String) -> Unit,
     onSendOrderToTranslator: (CrossTabTranslationDraft) -> Unit,
+    onOpenChangeCalculator: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -900,6 +906,26 @@ private fun OrderBillBottomSheet(
                         color = TdsButtonColor.PRIMARY,
                         style = TdsButtonStyle.WEAK,
                         leadingIcon = SendTranslateVector,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            val amountForWallet = if (summary.splitCount > 1) summary.perPersonVnd else summary.totalPriceVnd
+            if (amountForWallet > 0L) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+                    TdsButton(
+                        text = if (summary.splitCount > 1) {
+                            "1인 금액(${formatNumber(amountForWallet)}동) 지불 방법 보기"
+                        } else {
+                            "지갑 잔돈으로 지불 방법 보기"
+                        },
+                        onClick = { onOpenChangeCalculator(amountForWallet) },
+                        size = TdsButtonSize.MEDIUM,
+                        color = TdsButtonColor.DARK,
+                        style = TdsButtonStyle.WEAK,
+                        leadingIcon = WalletVector,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

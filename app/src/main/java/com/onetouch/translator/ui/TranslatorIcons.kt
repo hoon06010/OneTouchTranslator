@@ -916,3 +916,44 @@ internal val TranslateBrandVector: ImageVector by lazy {
     }.build()
 }
 
+internal val WalletVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "WalletVector",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(4f, 6.5f)
+            curveTo(4f, 5.4f, 4.9f, 4.5f, 6f, 4.5f)
+            horizontalLineTo(18f)
+            curveTo(19.1f, 4.5f, 20f, 5.4f, 20f, 6.5f)
+            verticalLineTo(17.5f)
+            curveTo(20f, 18.6f, 19.1f, 19.5f, 18f, 19.5f)
+            horizontalLineTo(6f)
+            curveTo(4.9f, 19.5f, 4f, 18.6f, 4f, 17.5f)
+            close()
+            moveTo(15f, 10.5f)
+            horizontalLineTo(20f)
+            verticalLineTo(14.5f)
+            horizontalLineTo(15f)
+            curveTo(13.9f, 14.5f, 13f, 13.6f, 13f, 12.5f)
+            curveTo(13f, 11.4f, 13.9f, 10.5f, 15f, 10.5f)
+            close()
+        }
+        path(fill = SolidColor(Color.White)) {
+            moveTo(15.6f, 12.5f)
+            curveTo(15.6f, 12.9f, 15.3f, 13.2f, 14.9f, 13.2f)
+            curveTo(14.5f, 13.2f, 14.2f, 12.9f, 14.2f, 12.5f)
+            curveTo(14.2f, 12.1f, 14.5f, 11.8f, 14.9f, 11.8f)
+            curveTo(15.3f, 11.8f, 15.6f, 12.1f, 15.6f, 12.5f)
+            close()
+        }
+    }.build()
+}

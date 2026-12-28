@@ -21,6 +21,10 @@ enum class MainHomeTab(
     VOICE_TRANSLATOR(
         title = "번역",
         shortBadge = "한↔베"
+    ),
+    CHANGE_CALCULATOR(
+        title = "잔돈 계산",
+        shortBadge = "지갑·동"
     )
 }
 
