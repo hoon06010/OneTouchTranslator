@@ -395,6 +395,17 @@ fun OneTouchTranslatorScreen(
                         MainHomeTab.CHANGE_CALCULATOR -> {
                             ChangeCalculatorContent(
                                 state = changeState,
+                                onSelectSubTab = visionViewModel::selectChangeSubTab,
+                                onCalculatorDigit = visionViewModel::onCalculatorDigit,
+                                onCalculatorTripleZero = visionViewModel::onCalculatorTripleZero,
+                                onCalculatorDecimal = visionViewModel::onCalculatorDecimal,
+                                onCalculatorOperator = visionViewModel::onCalculatorOperator,
+                                onCalculatorParenthesis = visionViewModel::onCalculatorParenthesis,
+                                onCalculatorBackspace = visionViewModel::onCalculatorBackspace,
+                                onCalculatorClear = visionViewModel::onCalculatorClear,
+                                onCalculatorEquals = visionViewModel::onCalculatorEquals,
+                                onTransferCalculatorToPayment = visionViewModel::transferCalculatorToPayment,
+                                onApplyCalculatorPayment = visionViewModel::applyCalculatorPaymentDirectly,
                                 onAmountInputChange = visionViewModel::setPaymentAmountInput,
                                 onAppendZeros = visionViewModel::appendPaymentZeros,
                                 onAddQuickAmount = visionViewModel::addQuickPaymentAmount,

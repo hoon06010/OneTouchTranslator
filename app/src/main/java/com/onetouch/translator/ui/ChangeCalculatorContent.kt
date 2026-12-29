@@ -31,7 +31,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,12 +38,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.onetouch.translator.cash.AlternativeRecommendation
+import com.onetouch.translator.cash.CalculatorOperator
 import com.onetouch.translator.cash.ChangeCalculationResult
 import com.onetouch.translator.cash.PaymentGoal
 import com.onetouch.translator.cash.PaymentRecommendation
@@ -83,15 +88,24 @@ import com.onetouch.translator.ui.theme.TdsTypographyToken
 import com.onetouch.translator.ui.theme.tdsTextFieldColors
 import kotlin.math.roundToLong
 
-private const val SUB_TAB_CALCULATE = 0
-private const val SUB_TAB_WALLET = 1
-
 /**
- * Mode 4 UI: Offline VND Wallet & Optimal Change/Payment Calculator built with TDS Mobile components.
+ * Mode 4 UI: 3-Tab Offline VND Arithmetic Calculator, Optimal Payment/Change Calculator,
+ * and VND Wallet Inventory built with TDS Mobile components.
  */
 @Composable
 internal fun ChangeCalculatorContent(
     state: ChangeCalculatorUiState,
+    onSelectSubTab: (ChangeSubTab) -> Unit,
+    onCalculatorDigit: (Char) -> Unit,
+    onCalculatorTripleZero: () -> Unit,
+    onCalculatorDecimal: () -> Unit,
+    onCalculatorOperator: (CalculatorOperator) -> Unit,
+    onCalculatorParenthesis: () -> Unit,
+    onCalculatorBackspace: () -> Unit,
+    onCalculatorClear: () -> Unit,
+    onCalculatorEquals: () -> Unit,
+    onTransferCalculatorToPayment: () -> Unit,
+    onApplyCalculatorPayment: (PaymentRecommendation) -> Unit,
     onAmountInputChange: (String) -> Unit,
     onAppendZeros: () -> Unit,
     onAddQuickAmount: (Long) -> Unit,
@@ -103,10 +117,10 @@ internal fun ChangeCalculatorContent(
     onAdjustBillCount: (VndDenomination, Int) -> Unit,
     onClearWallet: () -> Unit
 ) {
-    var selectedSubTab by remember { mutableIntStateOf(SUB_TAB_CALCULATE) }
     var editingDenom by remember { mutableStateOf<VndDenomination?>(null) }
 
     val walletTotalKrw = approxKrw(state.wallet.totalAmountVnd, state.krwPer1000Vnd)
+    val subTabs = ChangeSubTab.entries
 
     Column(
         modifier = Modifier
@@ -118,7 +132,7 @@ internal fun ChangeCalculatorContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(TdsColors.grey50)
-                .clickable { selectedSubTab = SUB_TAB_WALLET }
+                .clickable { onSelectSubTab(ChangeSubTab.WALLET) }
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -168,37 +182,64 @@ internal fun ChangeCalculatorContent(
 
         TdsTab(
             items = listOf(
+                TdsTabItemData(label = "계산기"),
                 TdsTabItemData(label = "지불 계산"),
                 TdsTabItemData(label = "내 지갑 (${state.wallet.totalBillCount}장)")
             ),
-            selectedIndex = selectedSubTab,
+            selectedIndex = state.selectedSubTab.ordinal,
             size = TdsTabSize.SMALL,
             fluid = false,
-            onSelect = { selectedSubTab = it }
+            onSelect = { index ->
+                subTabs.getOrNull(index)?.let(onSelectSubTab)
+            }
         )
 
-        if (selectedSubTab == SUB_TAB_CALCULATE) {
-            CalculatePaymentView(
-                state = state,
-                onAmountInputChange = onAmountInputChange,
-                onAppendZeros = onAppendZeros,
-                onAddQuickAmount = onAddQuickAmount,
-                onClearAmount = onClearAmount,
-                onSelectGoal = onSelectGoal,
-                onApplyRecommendation = onApplyRecommendation,
-                onUndoWallet = onUndoWallet,
-                onOpenWalletTab = { selectedSubTab = SUB_TAB_WALLET }
-            )
-        } else {
-            WalletInventoryView(
-                wallet = state.wallet,
-                krwPer1000Vnd = state.krwPer1000Vnd,
-                canUndo = state.canUndo,
-                onUndoWallet = onUndoWallet,
-                onClearWallet = onClearWallet,
-                onAdjustBillCount = onAdjustBillCount,
-                onEditBillCount = { denom -> editingDenom = denom }
-            )
+        when (state.selectedSubTab) {
+            ChangeSubTab.CALCULATOR -> {
+                AmountCalculatorView(
+                    state = state,
+                    onDigit = onCalculatorDigit,
+                    onTripleZero = onCalculatorTripleZero,
+                    onDecimal = onCalculatorDecimal,
+                    onOperator = onCalculatorOperator,
+                    onParenthesis = onCalculatorParenthesis,
+                    onBackspace = onCalculatorBackspace,
+                    onClear = onCalculatorClear,
+                    onEquals = onCalculatorEquals,
+                    onTransferToPayment = onTransferCalculatorToPayment,
+                    onApplyDirectPayment = onApplyCalculatorPayment,
+                    onUndoWallet = onUndoWallet,
+                    onOpenWalletTab = { onSelectSubTab(ChangeSubTab.WALLET) }
+                )
+            }
+
+            ChangeSubTab.PAYMENT -> {
+                CalculatePaymentView(
+                    state = state,
+                    onAmountInputChange = onAmountInputChange,
+                    onAppendZeros = onAppendZeros,
+                    onAddQuickAmount = onAddQuickAmount,
+                    onClearAmount = onClearAmount,
+                    onSelectGoal = onSelectGoal,
+                    onApplyRecommendation = onApplyRecommendation,
+                    onUndoWallet = onUndoWallet,
+                    onOpenCalculatorTab = { onSelectSubTab(ChangeSubTab.CALCULATOR) },
+                    onPullCalculatorAmount = onTransferCalculatorToPayment,
+                    onOpenWalletTab = { onSelectSubTab(ChangeSubTab.WALLET) }
+                )
+            }
+
+            ChangeSubTab.WALLET -> {
+                WalletInventoryView(
+                    wallet = state.wallet,
+                    krwPer1000Vnd = state.krwPer1000Vnd,
+                    canUndo = state.canUndo,
+                    onUndoWallet = onUndoWallet,
+                    onClearWallet = onClearWallet,
+                    onAdjustBillCount = onAdjustBillCount,
+                    onEditBillCount = { denom -> editingDenom = denom }
+                )
+            }
         }
     }
 
@@ -216,6 +257,617 @@ internal fun ChangeCalculatorContent(
 }
 
 @Composable
+private fun WalletUndoNoticeBanner(
+    notice: String?,
+    canUndo: Boolean,
+    onUndoWallet: () -> Unit
+) {
+    if (canUndo && !notice.isNullOrBlank()) {
+        Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+            TdsCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = TdsColors.green50,
+                cornerRadius = TdsRadius.md,
+                contentPadding = PaddingValues(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TdsParagraph(
+                        text = notice,
+                        typography = TdsTypographyToken.T7,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TdsColors.green600,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    TdsButton(
+                        text = "되돌리기",
+                        onClick = onUndoWallet,
+                        size = TdsButtonSize.SMALL,
+                        color = TdsButtonColor.DARK,
+                        style = TdsButtonStyle.WEAK
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AmountCalculatorView(
+    state: ChangeCalculatorUiState,
+    onDigit: (Char) -> Unit,
+    onTripleZero: () -> Unit,
+    onDecimal: () -> Unit,
+    onOperator: (CalculatorOperator) -> Unit,
+    onParenthesis: () -> Unit,
+    onBackspace: () -> Unit,
+    onClear: () -> Unit,
+    onEquals: () -> Unit,
+    onTransferToPayment: () -> Unit,
+    onApplyDirectPayment: (PaymentRecommendation) -> Unit,
+    onUndoWallet: () -> Unit,
+    onOpenWalletTab: () -> Unit
+) {
+    val calc = state.calculator
+    val displayAmountVnd = calc.evaluatedAmountVnd ?: 0L
+    val displayKrw = if (displayAmountVnd > 0L) approxKrw(displayAmountVnd, state.krwPer1000Vnd) else 0L
+    val payableVnd = calc.payableAmountVnd
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 20.dp)
+    ) {
+        WalletUndoNoticeBanner(
+            notice = state.lastAppliedNotice,
+            canUndo = state.canUndo,
+            onUndoWallet = onUndoWallet
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(top = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Calculator display card
+            TdsCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = TdsColors.grey50,
+                cornerRadius = TdsRadius.xl,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TdsBadge(
+                        text = "낼 돈 계산기",
+                        color = TdsBadgeColor.BLUE,
+                        variant = TdsBadgeVariant.WEAK,
+                        size = TdsBadgeSize.XSMALL
+                    )
+                    if (!calc.lastCommittedFormula.isNullOrBlank()) {
+                        Text(
+                            text = calc.lastCommittedFormula,
+                            color = TdsColors.grey500,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Text(
+                        text = if (calc.formattedExpression.isNotEmpty()) {
+                            calc.formattedExpression
+                        } else {
+                            "예: 35,000 + 25,000 × 2"
+                        },
+                        color = if (calc.formattedExpression.isNotEmpty()) {
+                            TdsColors.grey700
+                        } else {
+                            TdsColors.grey400
+                        },
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.End,
+                        maxLines = 1
+                    )
+                }
+
+                if (calc.errorMessage != null) {
+                    Text(
+                        text = calc.errorMessage,
+                        color = TdsColors.red600,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    Text(
+                        text = "${formatNumber(displayAmountVnd)} VND",
+                        color = TdsColors.grey900,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (displayKrw > 0L) {
+                                "약 ${formatNumber(displayKrw)}원"
+                            } else {
+                                "품목 금액을 더하거나 곱해 총액을 구해 보세요"
+                            },
+                            color = if (displayKrw > 0L) TdsColors.blue600 else TdsColors.grey500,
+                            fontSize = 13.sp,
+                            fontWeight = if (displayKrw > 0L) FontWeight.SemiBold else FontWeight.Normal,
+                            textAlign = TextAlign.End
+                        )
+                    }
+                }
+            }
+
+            // 4x5 Calculator keypad
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CalculatorKeyButton(
+                        label = "C",
+                        contentDesc = "계산식 전체 지우기",
+                        style = CalculatorKeyStyle.CLEAR,
+                        onClick = onClear,
+                        modifier = Modifier.weight(1f)
+                    )
+                    CalculatorKeyButton(
+                        label = "( )",
+                        contentDesc = "괄호 입력",
+                        style = CalculatorKeyStyle.FUNCTION,
+                        onClick = onParenthesis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    CalculatorKeyButton(
+                        label = "⌫",
+                        contentDesc = "한 글자 지우기",
+                        style = CalculatorKeyStyle.FUNCTION,
+                        onClick = onBackspace,
+                        modifier = Modifier.weight(1f)
+                    )
+                    CalculatorKeyButton(
+                        label = CalculatorOperator.DIVIDE.displaySymbol,
+                        contentDesc = CalculatorOperator.DIVIDE.accessibilityLabel,
+                        style = CalculatorKeyStyle.OPERATOR,
+                        onClick = { onOperator(CalculatorOperator.DIVIDE) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CalculatorKeyButton(
+                        label = "7",
+                        style = CalculatorKeyStyle.DIGIT,
+                        onClick = { onDigit('7') },
+                        modifier = Modifier.weight(1f)
+                    )
+                    CalculatorKeyButton(
+                        label = "8",
+                        style = CalculatorKeyStyle.DIGIT,
+                        onClick = { onDigit('8') },
+                        modifier = Modifier.weight(1f)
+                    )
+                    CalculatorKeyButton(
+                        label = "9",
+                        style = CalculatorKeyStyle.DIGIT,
+                        onClick = { onDigit('9') },
+                        modifier = Modifier.weight(1f)
+                    )
+                    CalculatorKeyButton(
+                        label = CalculatorOperator.MULTIPLY.displaySymbol,
+                        contentDesc = CalculatorOperator.MULTIPLY.accessibilityLabel,
+                        style = CalculatorKeyStyle.OPERATOR,
+                        onClick = { onOperator(CalculatorOperator.MULTIPLY) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CalculatorKeyButton(
+                        label = "4",
+                        style = CalculatorKeyStyle.DIGIT,
+                        onClick = { onDigit('4') },
+                        modifier = Modifier.weight(1f)
+                    )
+                    CalculatorKeyButton(
+                        label = "5",
+                        style = CalculatorKeyStyle.DIGIT,
+                        onClick = { onDigit('5') },
+                        modifier = Modifier.weight(1f)
+                    )
+                    CalculatorKeyButton(
+                        label = "6",
+                        style = CalculatorKeyStyle.DIGIT,
+                        onClick = { onDigit('6') },
+                        modifier = Modifier.weight(1f)
+                    )
+                    CalculatorKeyButton(
+                        label = CalculatorOperator.SUBTRACT.displaySymbol,
+                        contentDesc = CalculatorOperator.SUBTRACT.accessibilityLabel,
+                        style = CalculatorKeyStyle.OPERATOR,
+                        onClick = { onOperator(CalculatorOperator.SUBTRACT) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CalculatorKeyButton(
+                        label = "1",
+                        style = CalculatorKeyStyle.DIGIT,
+                        onClick = { onDigit('1') },
+                        modifier = Modifier.weight(1f)
+                    )
+                    CalculatorKeyButton(
+                        label = "2",
+                        style = CalculatorKeyStyle.DIGIT,
+                        onClick = { onDigit('2') },
+                        modifier = Modifier.weight(1f)
+                    )
+                    CalculatorKeyButton(
+                        label = "3",
+                        style = CalculatorKeyStyle.DIGIT,
+                        onClick = { onDigit('3') },
+                        modifier = Modifier.weight(1f)
+                    )
+                    CalculatorKeyButton(
+                        label = CalculatorOperator.ADD.displaySymbol,
+                        contentDesc = CalculatorOperator.ADD.accessibilityLabel,
+                        style = CalculatorKeyStyle.OPERATOR,
+                        onClick = { onOperator(CalculatorOperator.ADD) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CalculatorKeyButton(
+                        label = "000",
+                        contentDesc = "천 단위 000 추가",
+                        style = CalculatorKeyStyle.SHORTHAND,
+                        onClick = onTripleZero,
+                        modifier = Modifier.weight(1f)
+                    )
+                    CalculatorKeyButton(
+                        label = "0",
+                        style = CalculatorKeyStyle.DIGIT,
+                        onClick = { onDigit('0') },
+                        modifier = Modifier.weight(1f)
+                    )
+                    CalculatorKeyButton(
+                        label = ".",
+                        contentDesc = "소수점",
+                        style = CalculatorKeyStyle.DIGIT,
+                        onClick = onDecimal,
+                        modifier = Modifier.weight(1f)
+                    )
+                    CalculatorKeyButton(
+                        label = "=",
+                        contentDesc = "계산 결과 확정",
+                        style = CalculatorKeyStyle.EQUALS,
+                        onClick = onEquals,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // Wallet payment integration card / CTA
+            when {
+                calc.exceedsPaymentLimit -> {
+                    TdsCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = TdsColors.yellow50,
+                        cornerRadius = TdsRadius.lg,
+                        contentPadding = PaddingValues(14.dp)
+                    ) {
+                        TdsParagraph(
+                            text = "지갑 지불 계산은 최대 999,999,500 VND까지 지원해요.",
+                            typography = TdsTypographyToken.T7,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TdsColors.orange600
+                        )
+                    }
+                }
+
+                payableVnd <= 0L -> {
+                    TdsButton(
+                        text = "금액을 계산하면 지갑에서 지불할 수 있어요",
+                        onClick = {},
+                        enabled = false,
+                        size = TdsButtonSize.XLARGE,
+                        color = TdsButtonColor.PRIMARY,
+                        style = TdsButtonStyle.FILL,
+                        display = TdsButtonDisplay.FULL,
+                        leadingIcon = WalletVector
+                    )
+                }
+
+                else -> {
+                    when (val preview = state.calculatorPreviewResult) {
+                        is ChangeCalculationResult.Success -> {
+                            val rec = preview.primary
+                            val billsSummary = rec.paidBills.entries.joinToString(" + ") { (denom, count) ->
+                                "${denom.koreanLabel}×${count}"
+                            }
+                            TdsCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                containerColor = TdsColors.blue50,
+                                cornerRadius = TdsRadius.xl,
+                                contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TdsBadge(
+                                        text = "지갑 추천 · ${state.goal.chipLabel}",
+                                        color = if (rec.isExactPayment) TdsBadgeColor.GREEN else TdsBadgeColor.BLUE,
+                                        variant = TdsBadgeVariant.FILL,
+                                        size = TdsBadgeSize.SMALL
+                                    )
+                                    TdsParagraph(
+                                        text = "지갑 ${state.wallet.totalBillCount}장 → ${rec.remainingWallet.totalBillCount}장",
+                                        typography = TdsTypographyToken.T7,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TdsColors.blue700
+                                    )
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(TdsRadius.md))
+                                        .background(TdsColors.white)
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    TdsParagraph(
+                                        text = "낼 지폐: $billsSummary",
+                                        typography = TdsTypographyToken.T6,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TdsColors.grey900
+                                    )
+                                    TdsParagraph(
+                                        text = if (rec.isExactPayment) {
+                                            "낼 돈 ${formatNumber(rec.paidAmountVnd)}동 · 거스름돈 0동 (딱 맞음)"
+                                        } else {
+                                            "낼 돈 ${formatNumber(rec.paidAmountVnd)}동 · 받을 거스름돈 ${formatNumber(rec.changeAmountVnd)}동 (${rec.changeBillCount}장)"
+                                        },
+                                        typography = TdsTypographyToken.T7,
+                                        color = if (rec.isExactPayment) TdsColors.green600 else TdsColors.grey700
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    TdsButton(
+                                        text = "지불 계산 상세",
+                                        onClick = onTransferToPayment,
+                                        size = TdsButtonSize.LARGE,
+                                        color = TdsButtonColor.PRIMARY,
+                                        style = TdsButtonStyle.WEAK,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TdsButton(
+                                        text = "지갑에서 지불하기",
+                                        onClick = { onApplyDirectPayment(rec) },
+                                        size = TdsButtonSize.LARGE,
+                                        color = TdsButtonColor.PRIMARY,
+                                        style = TdsButtonStyle.FILL,
+                                        leadingIcon = CheckVector,
+                                        modifier = Modifier.weight(1.3f)
+                                    )
+                                }
+                            }
+                        }
+
+                        is ChangeCalculationResult.EmptyWallet -> {
+                            TdsCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                containerColor = TdsColors.yellow50,
+                                cornerRadius = TdsRadius.lg,
+                                contentPadding = PaddingValues(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                TdsParagraph(
+                                    text = "계산 합계 ${formatNumber(payableVnd)}동 · 지갑에 보유 지폐를 입력하면 바로 지불할 수 있어요.",
+                                    typography = TdsTypographyToken.T7,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TdsColors.grey800
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    TdsButton(
+                                        text = "내 지갑 입력",
+                                        onClick = onOpenWalletTab,
+                                        size = TdsButtonSize.LARGE,
+                                        color = TdsButtonColor.DARK,
+                                        style = TdsButtonStyle.WEAK,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TdsButton(
+                                        text = "지불 계산으로 보내기",
+                                        onClick = onTransferToPayment,
+                                        size = TdsButtonSize.LARGE,
+                                        color = TdsButtonColor.PRIMARY,
+                                        style = TdsButtonStyle.FILL,
+                                        modifier = Modifier.weight(1.25f)
+                                    )
+                                }
+                            }
+                        }
+
+                        is ChangeCalculationResult.InsufficientFunds -> {
+                            TdsCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                containerColor = TdsColors.red50,
+                                cornerRadius = TdsRadius.lg,
+                                contentPadding = PaddingValues(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                TdsParagraph(
+                                    text = "지갑 잔액이 ${formatNumber(preview.shortageVnd)}동 부족해요 (보유 ${formatNumber(preview.walletTotalVnd)}동)",
+                                    typography = TdsTypographyToken.T7,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TdsColors.red600
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    TdsButton(
+                                        text = "내 지갑 수정",
+                                        onClick = onOpenWalletTab,
+                                        size = TdsButtonSize.LARGE,
+                                        color = TdsButtonColor.DANGER,
+                                        style = TdsButtonStyle.WEAK,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TdsButton(
+                                        text = "지불 계산으로 보내기",
+                                        onClick = onTransferToPayment,
+                                        size = TdsButtonSize.LARGE,
+                                        color = TdsButtonColor.PRIMARY,
+                                        style = TdsButtonStyle.FILL,
+                                        modifier = Modifier.weight(1.25f)
+                                    )
+                                }
+                            }
+                        }
+
+                        ChangeCalculationResult.EmptyAmount -> {
+                            TdsButton(
+                                text = "${formatNumber(payableVnd)}동 지불 계산으로 보내기",
+                                onClick = onTransferToPayment,
+                                size = TdsButtonSize.XLARGE,
+                                color = TdsButtonColor.PRIMARY,
+                                style = TdsButtonStyle.FILL,
+                                display = TdsButtonDisplay.FULL,
+                                leadingIcon = WalletVector
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum class CalculatorKeyStyle {
+    DIGIT,
+    SHORTHAND,
+    FUNCTION,
+    OPERATOR,
+    CLEAR,
+    EQUALS
+}
+
+@Composable
+private fun CalculatorKeyButton(
+    label: String,
+    style: CalculatorKeyStyle,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentDesc: String = label
+) {
+    val (bgColor, fgColor, borderColor) = when (style) {
+        CalculatorKeyStyle.DIGIT -> Triple(TdsColors.white, TdsColors.grey900, TdsColors.grey200)
+        CalculatorKeyStyle.SHORTHAND -> Triple(TdsColors.blue50, TdsColors.blue700, Color.Transparent)
+        CalculatorKeyStyle.FUNCTION -> Triple(TdsColors.grey100, TdsColors.grey800, Color.Transparent)
+        CalculatorKeyStyle.OPERATOR -> Triple(TdsColors.blue50, TdsColors.blue600, Color.Transparent)
+        CalculatorKeyStyle.CLEAR -> Triple(TdsColors.red50, TdsColors.red600, Color.Transparent)
+        CalculatorKeyStyle.EQUALS -> Triple(TdsColors.grey900, TdsColors.white, Color.Transparent)
+    }
+
+    val shape = RoundedCornerShape(TdsRadius.md)
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .clip(shape)
+            .background(bgColor)
+            .then(
+                if (borderColor != Color.Transparent) {
+                    Modifier.border(width = 1.dp, color = borderColor, shape = shape)
+                } else {
+                    Modifier
+                }
+            )
+            .semantics {
+                role = Role.Button
+                contentDescription = contentDesc
+            }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = fgColor,
+            fontSize = when (style) {
+                CalculatorKeyStyle.OPERATOR, CalculatorKeyStyle.EQUALS -> 20.sp
+                CalculatorKeyStyle.SHORTHAND -> 16.sp
+                else -> 18.sp
+            },
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
 private fun CalculatePaymentView(
     state: ChangeCalculatorUiState,
     onAmountInputChange: (String) -> Unit,
@@ -225,9 +877,12 @@ private fun CalculatePaymentView(
     onSelectGoal: (PaymentGoal) -> Unit,
     onApplyRecommendation: (PaymentRecommendation) -> Unit,
     onUndoWallet: () -> Unit,
+    onOpenCalculatorTab: () -> Unit,
+    onPullCalculatorAmount: () -> Unit,
     onOpenWalletTab: () -> Unit
 ) {
     val parsedKrw = approxKrw(state.parsedAmountVnd, state.krwPer1000Vnd)
+    val calcPayableVnd = state.calculator.payableAmountVnd
 
     Column(
         modifier = Modifier
@@ -235,38 +890,11 @@ private fun CalculatePaymentView(
             .verticalScroll(rememberScrollState())
             .padding(bottom = 24.dp)
     ) {
-        if (state.canUndo && !state.lastAppliedNotice.isNullOrBlank()) {
-            Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
-                TdsCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    containerColor = TdsColors.green50,
-                    cornerRadius = TdsRadius.md,
-                    contentPadding = PaddingValues(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TdsParagraph(
-                            text = state.lastAppliedNotice,
-                            typography = TdsTypographyToken.T7,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TdsColors.green600,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        TdsButton(
-                            text = "되돌리기",
-                            onClick = onUndoWallet,
-                            size = TdsButtonSize.SMALL,
-                            color = TdsButtonColor.DARK,
-                            style = TdsButtonStyle.WEAK
-                        )
-                    }
-                }
-            }
-        }
+        WalletUndoNoticeBanner(
+            notice = state.lastAppliedNotice,
+            canUndo = state.canUndo,
+            onUndoWallet = onUndoWallet
+        )
 
         Column(
             modifier = Modifier
@@ -275,12 +903,28 @@ private fun CalculatePaymentView(
                 .padding(top = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            TdsParagraph(
-                text = "지불할 금액 (VND)",
-                typography = TdsTypographyToken.T7,
-                fontWeight = FontWeight.SemiBold,
-                color = TdsColors.grey700
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TdsParagraph(
+                    text = "지불할 금액 (VND)",
+                    typography = TdsTypographyToken.T7,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TdsColors.grey700
+                )
+                Text(
+                    text = "계산기로 합산하기",
+                    color = TdsColors.blue600,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(TdsRadius.xs))
+                        .clickable(onClick = onOpenCalculatorTab)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
 
             OutlinedTextField(
                 value = state.amountInput,
@@ -329,6 +973,15 @@ private fun CalculatePaymentView(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (calcPayableVnd > 0L && calcPayableVnd != state.parsedAmountVnd) {
+                    TdsButton(
+                        text = "계산기 ${formatNumber(calcPayableVnd)}동 가져오기",
+                        onClick = onPullCalculatorAmount,
+                        size = TdsButtonSize.SMALL,
+                        color = TdsButtonColor.PRIMARY,
+                        style = TdsButtonStyle.FILL
+                    )
+                }
                 TdsButton(
                     text = "+000",
                     onClick = onAppendZeros,

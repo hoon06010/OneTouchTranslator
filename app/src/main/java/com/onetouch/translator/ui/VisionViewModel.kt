@@ -6,9 +6,12 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.onetouch.translator.cash.CalculatorOperator
 import com.onetouch.translator.cash.ChangeCalculationResult
 import com.onetouch.translator.cash.PaymentGoal
 import com.onetouch.translator.cash.PaymentRecommendation
+import com.onetouch.translator.cash.VndAmountCalculator
+import com.onetouch.translator.cash.VndCalculatorState
 import com.onetouch.translator.cash.VndChangeCalculator
 import com.onetouch.translator.cash.VndDenomination
 import com.onetouch.translator.cash.VndWallet
@@ -124,7 +127,16 @@ data class MenuCalculatorUiState(
     }
 }
 
+enum class ChangeSubTab {
+    CALCULATOR,
+    PAYMENT,
+    WALLET
+}
+
 data class ChangeCalculatorUiState(
+    val selectedSubTab: ChangeSubTab = ChangeSubTab.CALCULATOR,
+    val calculator: VndCalculatorState = VndCalculatorState(),
+    val calculatorPreviewResult: ChangeCalculationResult = ChangeCalculationResult.EmptyAmount,
     val wallet: VndWallet = VndWallet.EMPTY,
     val goal: PaymentGoal = PaymentGoal.CLEANEST,
     val amountInput: String = "",
@@ -1096,8 +1108,77 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     // -------------------------------------------------------------------------
-    // Mode 4: VND Wallet & Optimal Change/Payment Calculator
+    // Mode 4: VND Arithmetic Calculator, Wallet & Optimal Change/Payment Calculator
     // -------------------------------------------------------------------------
+
+    fun selectChangeSubTab(subTab: ChangeSubTab) {
+        _changeState.update { it.copy(selectedSubTab = subTab) }
+    }
+
+    fun onCalculatorDigit(digit: Char) {
+        val nextCalc = VndAmountCalculator.appendDigit(_changeState.value.calculator, digit)
+        syncChangeState(calculator = nextCalc, lastAppliedNotice = null)
+    }
+
+    fun onCalculatorTripleZero() {
+        val nextCalc = VndAmountCalculator.appendTripleZero(_changeState.value.calculator)
+        syncChangeState(calculator = nextCalc, lastAppliedNotice = null)
+    }
+
+    fun onCalculatorDecimal() {
+        val nextCalc = VndAmountCalculator.appendDecimal(_changeState.value.calculator)
+        syncChangeState(calculator = nextCalc, lastAppliedNotice = null)
+    }
+
+    fun onCalculatorOperator(operator: CalculatorOperator) {
+        val nextCalc = VndAmountCalculator.appendOperator(_changeState.value.calculator, operator)
+        syncChangeState(calculator = nextCalc, lastAppliedNotice = null)
+    }
+
+    fun onCalculatorParenthesis() {
+        val nextCalc = VndAmountCalculator.appendSmartParenthesis(_changeState.value.calculator)
+        syncChangeState(calculator = nextCalc, lastAppliedNotice = null)
+    }
+
+    fun onCalculatorBackspace() {
+        val nextCalc = VndAmountCalculator.backspace(_changeState.value.calculator)
+        syncChangeState(calculator = nextCalc, lastAppliedNotice = null)
+    }
+
+    fun onCalculatorClear() {
+        syncChangeState(calculator = VndAmountCalculator.clear(), lastAppliedNotice = null)
+    }
+
+    fun onCalculatorEquals() {
+        val committed = VndAmountCalculator.evaluateCommit(_changeState.value.calculator)
+        syncChangeState(calculator = committed, lastAppliedNotice = null)
+    }
+
+    fun transferCalculatorToPayment() {
+        val committed = VndAmountCalculator.evaluateCommit(_changeState.value.calculator)
+        val payable = committed.payableAmountVnd
+        if (payable <= 0L) {
+            syncChangeState(calculator = committed, lastAppliedNotice = null)
+            return
+        }
+        syncChangeState(
+            selectedSubTab = ChangeSubTab.PAYMENT,
+            calculator = committed,
+            amountInput = payable.toString(),
+            lastAppliedNotice = null
+        )
+    }
+
+    fun applyCalculatorPaymentDirectly(recommendation: PaymentRecommendation) {
+        walletRepository.applyPayment(recommendation)
+        val notice = buildPaymentAppliedNotice(recommendation)
+        syncChangeState(
+            calculator = VndAmountCalculator.clear(),
+            amountInput = "",
+            lastAppliedNotice = notice
+        )
+        _toastEvents.tryEmit(notice)
+    }
 
     fun setWalletBillCount(denom: VndDenomination, count: Int) {
         walletRepository.setBillCount(denom, count)
@@ -1146,12 +1227,15 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
 
     fun applyRecommendedPayment(recommendation: PaymentRecommendation) {
         walletRepository.applyPayment(recommendation)
-        val notice = if (recommendation.isExactPayment) {
-            "지갑에서 ${formatVndForToast(recommendation.paidAmountVnd)}동을 차감했어요."
+        val notice = buildPaymentAppliedNotice(recommendation)
+        val currentCalc = _changeState.value.calculator
+        val nextCalc = if (currentCalc.payableAmountVnd == recommendation.requestedAmountVnd) {
+            VndAmountCalculator.clear()
         } else {
-            "결제 반영 완료 · 거스름돈 ${formatVndForToast(recommendation.changeAmountVnd)}동을 지갑에 더했어요."
+            currentCalc
         }
         syncChangeState(
+            calculator = nextCalc,
             amountInput = "",
             lastAppliedNotice = notice
         )
@@ -1174,13 +1258,24 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
     fun openChangeCalculatorWithAmount(amountVnd: Long) {
         val sanitized = amountVnd.coerceIn(0L, VndChangeCalculator.MAX_SUPPORTED_AMOUNT_VND)
         syncChangeState(
+            selectedSubTab = ChangeSubTab.PAYMENT,
+            calculator = if (sanitized > 0L) VndAmountCalculator.seedAmount(sanitized) else _changeState.value.calculator,
             amountInput = if (sanitized > 0L) sanitized.toString() else "",
             lastAppliedNotice = null
         )
         _activeTab.value = MainHomeTab.CHANGE_CALCULATOR
     }
 
+    private fun buildPaymentAppliedNotice(recommendation: PaymentRecommendation): String =
+        if (recommendation.isExactPayment) {
+            "지갑에서 ${formatVndForToast(recommendation.paidAmountVnd)}동을 차감했어요."
+        } else {
+            "결제 반영 완료 · 거스름돈 ${formatVndForToast(recommendation.changeAmountVnd)}동을 지갑에 더했어요."
+        }
+
     private fun syncChangeState(
+        selectedSubTab: ChangeSubTab = _changeState.value.selectedSubTab,
+        calculator: VndCalculatorState = _changeState.value.calculator,
         goal: PaymentGoal = walletRepository.selectedGoal.value,
         amountInput: String = _changeState.value.amountInput,
         lastAppliedNotice: String? = _changeState.value.lastAppliedNotice
@@ -1192,8 +1287,16 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
             amountToPayVnd = parsedAmount,
             goal = goal
         )
+        val calcPreview = VndChangeCalculator.calculate(
+            wallet = wallet,
+            amountToPayVnd = calculator.payableAmountVnd,
+            goal = goal
+        )
         _changeState.update { current ->
             current.copy(
+                selectedSubTab = selectedSubTab,
+                calculator = calculator,
+                calculatorPreviewResult = calcPreview,
                 wallet = wallet,
                 goal = goal,
                 amountInput = amountInput,
