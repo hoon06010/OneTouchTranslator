@@ -45,8 +45,8 @@ android {
         applicationId = "com.onetouch.translator"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.1.0"
+        versionCode = 4
+        versionName = "1.4.0"
 
         buildConfigField("String", "UPSTAGE_API_KEY", "\"$escapedUpstageApiKey\"")
         buildConfigField("String", "GEMINI_API_KEY", "\"$escapedGeminiApiKey\"")
